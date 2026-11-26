@@ -4,11 +4,16 @@
 // Dispatch table construction
 // ============================================================================
 
-void Cpu::build_table(std::array<Handler, 65536>& t) {
+// The decode only ever looks at bits [15:6] of the instruction word (class
+// bits[15:13], op1 bits[12:9] / [12:10], op2 bits[9:8] / [7:6]); bits [5:0]
+// are always operand fields (rd / rs / imm) that the handlers extract
+// themselves.  The table is therefore keyed by insn >> 6: entry i covers the
+// 64 instruction words (i << 6) .. (i << 6) + 63.
+void Cpu::build_table(std::array<Handler, DISPATCH_SIZE>& t) {
     t.fill(h_undef);
 
-    for (uint32_t i = 0; i < 65536; i++) {
-        uint16_t insn = static_cast<uint16_t>(i);
+    for (uint32_t i = 0; i < DISPATCH_SIZE; i++) {
+        uint16_t insn = static_cast<uint16_t>(i << DISPATCH_SHIFT);
         int c = Insn{insn}.cls();
 
         if (c == 6) { t[i] = h_ext; continue; }
@@ -248,6 +253,6 @@ void Cpu::build_table(std::array<Handler, 65536>& t) {
     }
 }
 
-std::array<Cpu::Handler, 65536> Cpu::dispatch_;
+std::array<Cpu::Handler, Cpu::DISPATCH_SIZE> Cpu::dispatch_;
 const bool Cpu::dispatch_init_ =
     (Cpu::build_table(Cpu::dispatch_), true);

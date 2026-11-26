@@ -272,7 +272,13 @@ int main(int argc, char** argv)
             }
         }
 
-        auto bus = std::make_unique<Bus>(cfg.sram_size, cfg.flash_size);
+        // SST39VF flash is passed to the Bus at construction so pfi_load()
+        // lands the image in the model and only one flash image is
+        // allocated.  Sst39vf::for_min_bytes picks the smallest part that
+        // covers the requested flash size (400A 512 KB / 160 2 MB).
+        auto bus = std::make_unique<Bus>(
+            cfg.sram_size,
+            std::make_unique<Sst39vf>(Sst39vf::for_min_bytes(cfg.flash_size)));
         auto cpu = std::make_unique<Cpu>(*bus);
 
         StderrDiagSink diag_sink;
@@ -313,13 +319,6 @@ int main(int argc, char** argv)
             periph->lcd.to_pixels(pixels);
             frame_ready = true;
         };
-
-        // Install SST39VF flash before pfi_load so the image lands in the
-        // model.  Sst39vf::for_min_bytes picks the smallest part that
-        // covers the requested flash size (400A 512 KB / 160 2 MB).
-        bus->install_flash_device(
-            std::make_unique<Sst39vf>(
-                Sst39vf::for_min_bytes(cfg.flash_size)));
 
         // PFI is loaded read-only: PfiWriteback is not wired in.
         pfi_load(*bus, cfg.pfi_path);

@@ -109,6 +109,18 @@ target_include_directories(piece_libretro PRIVATE
 
 target_link_libraries(piece_libretro PRIVATE piece_pfi_format)
 
+# Slim build level for the core/soc/board sources compiled into the libretro
+# core (see src/core/build_config.hpp).  Level 1 drops watchpoints, the
+# 1 MB shadow SRAM and the software-breakpoint check -- none of which the
+# libretro frontend can reach -- without changing emulated behaviour.
+# Only this target is affected; the native frontends always build level 0.
+set(PIECE_LIBRETRO_MINIMAL 1 CACHE STRING
+    "PIECE_MINIMAL level for the libretro core (0 = full, 1 = no debugger facilities)")
+set_property(CACHE PIECE_LIBRETRO_MINIMAL PROPERTY STRINGS 0 1)
+target_compile_definitions(piece_libretro PRIVATE
+    PIECE_MINIMAL=${PIECE_LIBRETRO_MINIMAL})
+message(STATUS "piece_libretro: PIECE_MINIMAL=${PIECE_LIBRETRO_MINIMAL}")
+
 # Copy piece_libretro.info next to the .so/.dll/.a so the build directory is
 # directly drop-in for testing.  RetroArch reads this file from its info/
 # directory at runtime; users still need to install it there separately for

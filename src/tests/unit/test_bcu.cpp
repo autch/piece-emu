@@ -4,6 +4,8 @@
 #include "bus.hpp"
 #include <gtest/gtest.h>
 #include <cstdint>
+#include <memory>
+#include <stdexcept>
 
 class BcuFixture : public ::testing::Test {
 protected:
@@ -174,4 +176,46 @@ TEST_F(BcuFixture, IO_RegisterAndWrite) {
 
 TEST_F(BcuFixture, IO_UnregisteredRead_ReturnsFF) {
     EXPECT_EQ(bus.read16(0x030010), 0xFFFFu);
+}
+
+// ---- Sparse IO page table ----
+
+TEST_F(BcuFixture, IO_PagesAreIndependent) {
+    // Handlers on two different 256-byte pages (INTC-ish 0x040260 and
+    // HSDMA-ish 0x048120) must both dispatch, and an unregistered slot in
+    // an allocated page as well as an address in an unallocated page must
+    // read as open bus.
+    bus.register_io(0x040260, { [](uint32_t) -> uint16_t { return 0x1111; }, nullptr });
+    bus.register_io(0x048120, { [](uint32_t) -> uint16_t { return 0x2222; }, nullptr });
+    EXPECT_EQ(bus.read16(0x040260), 0x1111u);
+    EXPECT_EQ(bus.read16(0x048120), 0x2222u);
+    EXPECT_EQ(bus.read16(0x040262), 0xFFFFu);  // same page, no handler
+    EXPECT_EQ(bus.read16(0x044000), 0xFFFFu);  // page never allocated
+    EXPECT_EQ(bus.read8(0x044001), 0xFFu);
+    bus.write16(0x044000, 0x1234);             // must not crash
+    bus.write8(0x044001, 0x12);
+}
+
+TEST_F(BcuFixture, IO_LastSlotOfSpan) {
+    // The very last halfword of the handler span (top of semihosting).
+    const uint32_t last = Bus::IOREG_BASE + Bus::IOHANDLER_SPAN - 2;
+    bus.register_io(last, { [](uint32_t) -> uint16_t { return 0xBEEF; }, nullptr });
+    EXPECT_EQ(bus.read16(last), 0xBEEFu);
+}
+
+// ---- Flash device injection ----
+
+TEST(BusCtor, TakesFlashDevice) {
+    auto rom = std::make_unique<FlatFlashRom>(0x1000);
+    const uint8_t img[4] = {0x78, 0x56, 0x34, 0x12};
+    rom->load_image(0, img, sizeof img);
+    const FlashDevice* raw = rom.get();
+    Bus bus(0x040000, std::move(rom));
+    EXPECT_EQ(bus.flash_device(), raw);
+    EXPECT_EQ(bus.flash_size(), 0x1000u);
+    EXPECT_EQ(bus.read32(Bus::FLASH_BASE), 0x12345678u);
+}
+
+TEST(BusCtor, RejectsNullFlashDevice) {
+    EXPECT_THROW(Bus(0x040000, std::unique_ptr<FlashDevice>{}), std::invalid_argument);
 }

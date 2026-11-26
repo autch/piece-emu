@@ -116,7 +116,15 @@ int main(int argc, char** argv) {
     CLI11_PARSE(app, argc, argv);
 
     try {
-        Bus bus(sram_size, flash_size);
+        // PFI mode uses the writable SST39VF model; bare-metal ELF runs keep
+        // the default read-only FlatFlashRom.  Constructing the Bus with its
+        // final device avoids allocating the flash image twice.
+        std::unique_ptr<FlashDevice> flash_dev;
+        if (!pfi_path.empty())
+            flash_dev = std::make_unique<Sst39vf>(Sst39vf::for_min_bytes(flash_size));
+        else
+            flash_dev = std::make_unique<FlatFlashRom>(flash_size);
+        Bus bus(sram_size, std::move(flash_dev));
         Cpu cpu(bus);
 
         StderrDiagSink diag_sink;
@@ -202,12 +210,6 @@ int main(int argc, char** argv) {
         uint32_t entry;
         auto writeback = std::make_unique<PfiWriteback>();
         if (!pfi_path.empty()) {
-            // Install Sst39vf BEFORE pfi_load so writes go through the
-            // CFI state machine and dirty tracking is wired from boot.
-            bus.install_flash_device(
-                std::make_unique<Sst39vf>(
-                    Sst39vf::for_min_bytes(flash_size)));
-
             // Full-system mode: load PFI flash image, boot from reset vector.
             // The reset vector at 0xC00000 contains a 32-bit jump target.
             PfiInfo pfi_info = pfi_load(bus, pfi_path);

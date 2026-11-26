@@ -314,6 +314,7 @@ int Cpu::step() {
 
     if (state.in_halt) return 1;
 
+#if !PIECE_MINIMAL
     // Software breakpoint check (semihosting BKPT_SET).
     if (!breakpoints.empty() && breakpoints.count(state.pc)) {
         std::fprintf(stderr,
@@ -334,6 +335,7 @@ int Cpu::step() {
         state.in_halt = true;
         return 1;
     }
+#endif
 
     uint32_t insn_pc      = state.pc;
     uint16_t insn         = bus_.fetch16(insn_pc);
@@ -399,7 +401,7 @@ int Cpu::step() {
     // ------------------------------------------------------------------
     // Dispatch
     // ------------------------------------------------------------------
-    dispatch_[insn](*this, insn);
+    dispatch_[insn >> DISPATCH_SHIFT](*this, insn);
 
     // ------------------------------------------------------------------
     // Bus-level fault check (after dispatch)

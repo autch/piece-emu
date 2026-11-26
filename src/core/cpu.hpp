@@ -1,10 +1,14 @@
 #pragma once
+#include "build_config.hpp"
 #include "diag.hpp"
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+#if !PIECE_MINIMAL
 #include <unordered_set>
+#endif
 
 class Bus;
 
@@ -121,10 +125,13 @@ class Cpu {
 public:
     CpuState state;
 
+#if !PIECE_MINIMAL
     // Software breakpoints set via semihosting BKPT_SET/CLR.
     // When step() is about to execute an instruction at a breakpoint address,
-    // it prints a register dump and halts.
+    // it prints a register dump and halts.  Not available under PIECE_MINIMAL
+    // (the semihosting port is never wired into the libretro core).
     std::unordered_set<uint32_t> breakpoints;
+#endif
 
     explicit Cpu(Bus& bus);
 
@@ -182,12 +189,16 @@ private:
     Bus& bus_;
 
     using Handler = void(*)(Cpu&, uint16_t);
-    // dispatch_ is zero-initialised in BSS and populated in place by
-    // build_table() during dynamic static init.  Returning a 524 KB array by
-    // value from build_table() overflowed the 1 MB Windows default stack
-    // before main(); the in-place fill avoids any large stack frame.
-    static std::array<Handler, 65536> dispatch_;
-    static void build_table(std::array<Handler, 65536>& t);
+    // dispatch_ is indexed by insn >> DISPATCH_SHIFT (see build_table): the
+    // opcode fields all live in bits [15:6], so 1024 entries (8 KB on a
+    // 64-bit host) replace the former 65536-entry (512 KB) table.  This
+    // keeps the whole table resident in L1/L2 and saves half a megabyte of
+    // RSS.  It is zero-initialised in BSS and populated in place by
+    // build_table() during dynamic static init.
+    static constexpr int         DISPATCH_SHIFT = 6;
+    static constexpr std::size_t DISPATCH_SIZE  = 65536u >> DISPATCH_SHIFT;
+    static std::array<Handler, DISPATCH_SIZE> dispatch_;
+    static void build_table(std::array<Handler, DISPATCH_SIZE>& t);
     static const bool dispatch_init_;
 
     // ---- Trap internals ----

@@ -135,7 +135,13 @@ int main(int argc, char** argv)
         // ~50 KB — well within budget, but unique_ptr ownership keeps the
         // intent explicit and guarantees pointer-stability for the CPU
         // thread which borrows references to these objects.
-        auto bus = std::make_unique<Bus>(cfg.sram_size, cfg.flash_size);
+        // The SST39VF flash device is handed to the Bus at construction so
+        // pfi_load() lands the image directly in the model's memory (and only
+        // one flash image is ever allocated).  for_min_bytes picks the part
+        // whose capacity covers the PFI's declared flash size.
+        auto bus = std::make_unique<Bus>(
+            cfg.sram_size,
+            std::make_unique<Sst39vf>(Sst39vf::for_min_bytes(cfg.flash_size)));
         auto cpu = std::make_unique<Cpu>(*bus);
 
         StderrDiagSink diag_sink;
@@ -181,13 +187,6 @@ int main(int argc, char** argv)
             }
             frame_buf->push(periph->lcd);
         };
-
-        // Install the SST39VF flash device BEFORE pfi_load so that the
-        // image lands directly in the model's memory.  We pick the part
-        // whose capacity covers the PFI's declared flash size.
-        bus->install_flash_device(
-            std::make_unique<Sst39vf>(
-                Sst39vf::for_min_bytes(cfg.flash_size)));
 
         // Load PFI flash image
         PfiInfo pfi_info = pfi_load(*bus, cfg.pfi_path);

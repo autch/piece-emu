@@ -288,7 +288,10 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
     if (si.sram_end > si.sram_top)     sram_size  = si.sram_end - si.sram_top;
     if (si.pffs_end > Bus::FLASH_BASE) flash_size = si.pffs_end - Bus::FLASH_BASE;
 
-    g_bus    = std::make_unique<Bus>(sram_size, flash_size);
+    // The SST39VF model is handed to the Bus at construction so the PFI
+    // image lands directly in it and only one flash image is allocated.
+    g_bus    = std::make_unique<Bus>(
+        sram_size, std::make_unique<Sst39vf>(Sst39vf::for_min_bytes(flash_size)));
     g_cpu    = std::make_unique<Cpu>(*g_bus);
     g_periph = std::make_unique<PiecePeripherals>();
     g_periph->attach(*g_bus, *g_cpu);
@@ -314,9 +317,6 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
     g_periph->clk.on_clock_change = [](uint32_t new_hz) {
         g_cached_cpu_hz = new_hz;
     };
-
-    g_bus->install_flash_device(
-        std::make_unique<Sst39vf>(Sst39vf::for_min_bytes(flash_size)));
 
     try {
         pfi_load_blob(*g_bus, data, game->size);

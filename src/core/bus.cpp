@@ -30,12 +30,20 @@ static uint32_t normalize_io(uint32_t addr) {
 // ---- Bus --------------------------------------------------------------------
 
 Bus::Bus(std::size_t sram_size, std::size_t flash_size)
+    : Bus(sram_size, std::make_unique<FlatFlashRom>(flash_size))
+{}
+
+Bus::Bus(std::size_t sram_size, std::unique_ptr<FlashDevice> flash)
     : iram_(IRAM_SIZE, 0)
     , sram_(sram_size, 0)
-    , flash_device_(std::make_unique<FlatFlashRom>(flash_size))
-    , io_handlers_(IOHANDLER_SPAN / 2) // covers 0x040000–0x07FFFF (IO + semihosting)
+    , flash_device_(std::move(flash))
+#if !PIECE_MINIMAL
     , shadow_sram_(sram_size, 0xFFFF'FFFFu)
-{}
+#endif
+{
+    if (!flash_device_)
+        throw std::invalid_argument("Bus: flash device must not be null");
+}
 
 void Bus::load_flash(uint32_t offset, const uint8_t* data, std::size_t size) {
     if (offset + size > flash_device_->size())
@@ -58,7 +66,10 @@ void Bus::register_io(uint32_t addr, IoHandler handler) {
         throw std::runtime_error(piece::format(
             "invalid IO register address 0x{:06X} (must be even, in 0x{:06X}–0x{:06X})",
             addr, IOREG_BASE, IOREG_BASE + IOHANDLER_SPAN - 2));
-    io_handlers_[(addr - IOREG_BASE) / 2] = std::move(handler);
+    uint32_t idx = (addr - IOREG_BASE) / 2;
+    auto& page = io_pages_[idx >> IO_PAGE_SHIFT];
+    if (!page) page = std::make_unique<IoPage>();
+    (*page)[idx & (IO_PAGE_SLOTS - 1)] = std::move(handler);
 }
 
 Bus::Region Bus::classify(uint32_t addr) const {
@@ -70,7 +81,7 @@ Bus::Region Bus::classify(uint32_t addr) const {
     // Flash second: ROM data reads (0xC00000+).
     if (addr >= FLASH_BASE && addr < FLASH_BASE + flash_device_->size()) return Region::FLASH;
     // Area 1 (peripherals) and semihosting share Region::IO.
-    // Caller normalizes to canonical address before indexing io_handlers_.
+    // Caller normalizes to canonical address before looking up the handler slot.
     if (addr >= AREA1_BASE && addr < SEMIHOST_BASE + SEMIHOST_SIZE) return Region::IO;
     // IRAM last: rarely accessed outside startup/kernel.
     if (addr < IRAM_SIZE) return Region::IRAM;
@@ -90,7 +101,7 @@ uint8_t Bus::read8(uint32_t addr) {
         if (addr - SRAM_BASE >= sram_.size()) return 0xFF; // open-bus beyond installed SRAM
         {
             uint8_t v = sram_[addr - SRAM_BASE];
-            if (!watchpoints_.empty()) fire_wp(addr, v, 1, false);
+            if (has_watchpoints()) fire_wp(addr, v, 1, false);
             return v;
         }
     case Region::FLASH:
@@ -98,9 +109,9 @@ uint8_t Bus::read8(uint32_t addr) {
         return flash_device_->read8(addr - FLASH_BASE);
     case Region::IO: {
         uint32_t norm = normalize_io(addr);
-        uint32_t idx  = (norm - IOREG_BASE) / 2;
-        if (idx < io_handlers_.size() && io_handlers_[idx].read) {
-            uint16_t hw = io_handlers_[idx].read(norm & ~1u);
+        const IoHandler* h = io_slot(norm);
+        if (h && h->read) {
+            uint16_t hw = h->read(norm & ~1u);
             // Return the correct byte: odd address → high byte, even → low byte
             return (addr & 1) ? uint8_t(hw >> 8) : uint8_t(hw);
         }
@@ -127,7 +138,7 @@ uint16_t Bus::read16(uint32_t addr) {
             cycles += ext_read_cycles(sram_wait);
             if (off >= sram_.size()) return 0xFFFF; // open-bus beyond installed SRAM
             uint16_t v = le16(&sram_[off]);
-            if (!watchpoints_.empty()) fire_wp(addr, v, 2, false);
+            if (has_watchpoints()) fire_wp(addr, v, 2, false);
             return v;
         }
     }
@@ -155,16 +166,16 @@ uint16_t Bus::read16(uint32_t addr) {
         cycles += ext_read_cycles(sram_wait);
         if (addr - SRAM_BASE >= sram_.size()) return 0xFFFF;
         { uint16_t v = le16(&sram_[addr - SRAM_BASE]);
-          if (!watchpoints_.empty()) fire_wp(addr, v, 2, false);
+          if (has_watchpoints()) fire_wp(addr, v, 2, false);
           return v; }
     case Region::FLASH:
         // Already handled by fast path 2 above; unreachable in practice.
         cycles += ext_read_cycles(flash_wait);
         return flash_device_->read16(addr - FLASH_BASE);
     case Region::IO: {
-        uint32_t idx = (normalize_io(addr) - IOREG_BASE) / 2;
-        if (idx < io_handlers_.size() && io_handlers_[idx].read)
-            return io_handlers_[idx].read(addr);
+        const IoHandler* h = io_slot(normalize_io(addr));
+        if (h && h->read)
+            return h->read(addr);
         return 0xFFFF;
     }
     default:
@@ -188,7 +199,7 @@ uint32_t Bus::read32(uint32_t addr) {
         if (addr - SRAM_BASE >= sram_.size()) return 0xFFFF'FFFF; // open-bus
         {
             uint32_t v = le32(&sram_[addr - SRAM_BASE]);
-            if (!watchpoints_.empty()) fire_wp(addr, v, 4, false);
+            if (has_watchpoints()) fire_wp(addr, v, 4, false);
             return v;
         }
     case Region::FLASH:
@@ -226,7 +237,7 @@ void Bus::write8(uint32_t addr, uint8_t val) {
     case Region::SRAM:
         cycles += ext_write_cycles(sram_wait);
         if (addr - SRAM_BASE < sram_.size()) {
-            if (!watchpoints_.empty()) {
+            if (has_watchpoints()) {
                 fire_wp(addr, val, 1, true);
                 update_shadow(addr - SRAM_BASE, 1);
             }
@@ -246,18 +257,17 @@ void Bus::write8(uint32_t addr, uint8_t val) {
         return;
     case Region::IO: {
         uint32_t norm = normalize_io(addr);
-        uint32_t idx  = (norm - IOREG_BASE) / 2;
-        if (idx < io_handlers_.size()) {
+        if (const IoHandler* h = io_slot(norm)) {
             // Prefer the byte-precise callback when present.  Halfword
             // slots that map two independent byte registers register one
             // so a byte write doesn't clobber the adjacent byte.
-            if (io_handlers_[idx].write_byte) {
-                io_handlers_[idx].write_byte(norm, val);
-            } else if (io_handlers_[idx].write) {
+            if (h->write_byte) {
+                h->write_byte(norm, val);
+            } else if (h->write) {
                 // Fallback: pass the original (possibly odd) address so
                 // the handler can distinguish high-byte (odd) from
                 // low-byte (even) writes via `addr & 1`.
-                io_handlers_[idx].write(norm, val);
+                h->write(norm, val);
             }
         }
         return;
@@ -282,7 +292,7 @@ void Bus::write16(uint32_t addr, uint16_t val) {
     case Region::SRAM:
         cycles += ext_write_cycles(sram_wait);
         if (addr - SRAM_BASE < sram_.size()) {
-            if (!watchpoints_.empty()) {
+            if (has_watchpoints()) {
                 fire_wp(addr, val, 2, true);
                 update_shadow(addr - SRAM_BASE, 2);
             }
@@ -294,9 +304,9 @@ void Bus::write16(uint32_t addr, uint16_t val) {
         flash_device_->write16(addr - FLASH_BASE, val);
         return;
     case Region::IO: {
-        uint32_t idx = (normalize_io(addr) - IOREG_BASE) / 2;
-        if (idx < io_handlers_.size() && io_handlers_[idx].write)
-            io_handlers_[idx].write(addr, val);
+        const IoHandler* h = io_slot(normalize_io(addr));
+        if (h && h->write)
+            h->write(addr, val);
         return;
     }
     default:
@@ -319,7 +329,7 @@ void Bus::write32(uint32_t addr, uint32_t val) {
     case Region::SRAM:
         cycles += ext_write_cycles(sram_wait) * 2;
         if (addr - SRAM_BASE < sram_.size()) {
-            if (!watchpoints_.empty()) {
+            if (has_watchpoints()) {
                 fire_wp(addr, val, 4, true);
                 update_shadow(addr - SRAM_BASE, 4);
             }
@@ -379,6 +389,12 @@ uint16_t Bus::fetch16(uint32_t addr) {
 
 // ---- watchpoints & shadow SRAM ----------------------------------------------
 
+#if PIECE_MINIMAL
+
+uint32_t Bus::shadow_last_writer(uint32_t) const { return 0xFFFF'FFFFu; }
+
+#else
+
 void Bus::add_watchpoint(uint32_t addr, uint32_t size, WpType type) {
     watchpoints_.push_back({addr, size, type});
 }
@@ -428,3 +444,5 @@ void Bus::fire_wp(uint32_t addr, uint32_t val, int width, bool is_write) {
             wp_cb_(wp, addr, val, width, is_write);
     }
 }
+
+#endif // PIECE_MINIMAL

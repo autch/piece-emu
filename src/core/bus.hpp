@@ -1,7 +1,9 @@
 #pragma once
+#include "build_config.hpp"
 #include "diag.hpp"
 #include "flash_device.hpp"
 #include <cstdint>
+#include <array>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -79,7 +81,7 @@ public:
     static constexpr uint32_t FLASH_BASE    = 0xC00000; // external Flash start
     // Area 1: 0x030000–0x05FFFF.  I/O registers live at 0x040000–0x04FFFF;
     // 0x030000–0x03FFFF and 0x050000–0x05FFFF are mirrors of that window.
-    // io_handlers_ is indexed relative to IOREG_BASE after mirror normalization.
+    // io_pages_ is indexed relative to IOREG_BASE after mirror normalization.
     static constexpr uint32_t AREA1_BASE    = 0x030000; // Area 1 start (includes mirrors)
     static constexpr uint32_t AREA1_END     = 0x060000; // Area 1 end (exclusive)
     static constexpr uint32_t IOREG_BASE    = 0x040000; // canonical I/O base
@@ -87,8 +89,19 @@ public:
     // Semihosting sits above Area 1 and is not subject to mirroring.
     static constexpr uint32_t SEMIHOST_BASE = 0x060000;
     static constexpr uint32_t SEMIHOST_SIZE = 0x020000; // 0x060000–0x07FFFF
-    // Total io_handlers_ span: IOREG_BASE to end of semihosting (0x040000–0x07FFFF)
+    // Total I/O handler span: IOREG_BASE to end of semihosting (0x040000–0x07FFFF)
     static constexpr uint32_t IOHANDLER_SPAN = (SEMIHOST_BASE + SEMIHOST_SIZE) - IOREG_BASE;
+
+    // I/O handlers are stored in a two-level page table.  Each page covers
+    // 256 bytes (128 halfword slots); only pages that actually have a handler
+    // registered are allocated.  The S1C33209 peripherals occupy a handful of
+    // pages (0x0401xx, 0x0402xx, 0x0481xx, plus 0x0600xx for semihosting), so
+    // this needs ~50 KB instead of the ~12 MB a flat per-halfword table of
+    // IoHandler (three std::function each) would take.
+    static constexpr uint32_t IO_PAGE_SHIFT = 7;                       // slots per page = 128
+    static constexpr uint32_t IO_PAGE_SLOTS = 1u << IO_PAGE_SHIFT;
+    static constexpr uint32_t IO_NUM_SLOTS  = IOHANDLER_SPAN / 2;
+    static constexpr uint32_t IO_NUM_PAGES  = IO_NUM_SLOTS >> IO_PAGE_SHIFT;
 
     // External memory sizes — set by constructor; vary by hardware revision.
     // Standard P/ECE: sram=256 KB, flash=1 MB.  2 MB Flash mod also exists.
@@ -170,6 +183,18 @@ public:
     // ---- Watchpoints --------------------------------------------------------
     // add_watchpoint: addr/size define the monitored byte range; type selects
     // which access kind fires the callback.  Multiple watchpoints may be added.
+    //
+    // Under PIECE_MINIMAL the whole facility compiles out: the API stays so
+    // callers build unchanged, but adding a watchpoint is a no-op and
+    // has_watchpoints() is a constant false, which lets the compiler drop the
+    // per-access checks from every SRAM read/write.
+#if PIECE_MINIMAL
+    void add_watchpoint(uint32_t, uint32_t = 4, WpType = WpType::WRITE) {}
+    void remove_watchpoint(uint32_t, uint32_t, WpType) {}
+    void clear_watchpoints() {}
+    void set_wp_callback(WpCallback) {}
+    static constexpr bool has_watchpoints() { return false; }
+#else
     void add_watchpoint(uint32_t addr, uint32_t size = 4,
                         WpType type = WpType::WRITE);
     // Remove the watchpoint that exactly matches addr+size+type.
@@ -177,17 +202,27 @@ public:
     void clear_watchpoints();
     void set_wp_callback(WpCallback cb) { wp_cb_ = std::move(cb); }
     bool has_watchpoints() const { return !watchpoints_.empty(); }
+#endif
 
     // ---- Shadow SRAM --------------------------------------------------------
     // Returns the PC of the last instruction that wrote to the given SRAM
-    // address, or 0xFFFF'FFFF if the byte has never been written since reset.
+    // address, or 0xFFFF'FFFF if the byte has never been written since reset
+    // (always 0xFFFF'FFFF under PIECE_MINIMAL, which drops the 4-bytes-per-
+    // SRAM-byte shadow array).  The shadow is only updated while at least
+    // one watchpoint is active.
     uint32_t shadow_last_writer(uint32_t addr) const;
 
     // sram_size:  external SRAM in bytes (default 256 KB — standard P/ECE)
     // flash_size: external Flash in bytes (default 512 KB — standard P/ECE;
     //             use 0x100000 for 1 MB or 0x200000 for 2 MB Flash-modded units)
+    //             backed by a read-only FlatFlashRom.
     explicit Bus(std::size_t sram_size  = 0x040000,
                  std::size_t flash_size = 0x080000);
+
+    // Same, but with a caller-supplied flash device (e.g. an Sst39vf).
+    // Prefer this over the size-based constructor + install_flash_device():
+    // that sequence briefly holds two full flash images at once.
+    Bus(std::size_t sram_size, std::unique_ptr<FlashDevice> flash);
 
     // Load data into flash ROM
     void load_flash(uint32_t offset, const uint8_t* data, std::size_t size);
@@ -222,8 +257,22 @@ private:
     std::vector<uint8_t> iram_;
     std::vector<uint8_t> sram_;
     std::unique_ptr<FlashDevice> flash_device_;
-    std::vector<IoHandler> io_handlers_; // indexed by (addr - IOREG_BASE) / 2
 
+    // Sparse I/O handler table (see IO_PAGE_SHIFT).  Slot index is
+    // (canonical_addr - IOREG_BASE) / 2.
+    using IoPage = std::array<IoHandler, IO_PAGE_SLOTS>;
+    std::array<std::unique_ptr<IoPage>, IO_NUM_PAGES> io_pages_;
+
+    // Handler slot for a canonical (mirror-normalized) I/O address, or
+    // nullptr when no handler page covers it.
+    const IoHandler* io_slot(uint32_t norm) const {
+        uint32_t idx = (norm - IOREG_BASE) >> 1;
+        if (idx >= IO_NUM_SLOTS) return nullptr;
+        const IoPage* pg = io_pages_[idx >> IO_PAGE_SHIFT].get();
+        return pg ? &(*pg)[idx & (IO_PAGE_SLOTS - 1)] : nullptr;
+    }
+
+#if !PIECE_MINIMAL
     // Shadow SRAM: parallel to sram_, one PC entry per byte.
     // Initialised to 0xFFFF'FFFF ("never written").
     std::vector<uint32_t> shadow_sram_;
@@ -231,6 +280,7 @@ private:
     // Watchpoint list and callback.
     std::vector<Watchpoint> watchpoints_;
     WpCallback              wp_cb_;
+#endif
 
     StderrDiagSink default_sink_;
     DiagSink*      diag_         = &default_sink_;
@@ -239,9 +289,14 @@ private:
     enum class Region { IRAM, SRAM, FLASH, IO, NONE };
     Region classify(uint32_t addr) const;
 
-    // Watchpoint helpers.
+    // Watchpoint helpers.  Hot paths guard every call with has_watchpoints().
+#if PIECE_MINIMAL
+    void fire_wp(uint32_t, uint32_t, int, bool) {}
+    void update_shadow(uint32_t, int) {}
+#else
     void fire_wp(uint32_t addr, uint32_t val, int width, bool is_write);
     void update_shadow(uint32_t sram_off, int width); // record debug_pc
+#endif
 
     uint8_t* ptr_for(uint32_t addr, std::size_t size);
     const uint8_t* cptr_for(uint32_t addr, std::size_t size) const;
