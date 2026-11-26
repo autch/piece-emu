@@ -51,7 +51,7 @@
 | サウンドリング `ring_` | `soc/peripheral_sound.hpp:122` | 8 KB | 音声出力 | 必須だがサイズは調整可 |
 | `std::function` コールバック群 | HSDMA / INTC / Sound / ClkCtl / WDT 等 | 小（数百 B） | ペリフェラル間配線 | RAM よりもヒープ確保・コードサイズが問題 |
 | ウォッチポイント / ブレークポイント | `Bus::watchpoints_`、`Cpu::breakpoints`（`unordered_set`） | 空なら小 | デバッグ | 不要 |
-| 診断文字列 | `diag_warn/fault`、`piece::format` | fault 時のみ一時的にヒープ | 診断 | 縮小可 |
+| 診断文字列 | `diag_warn/fault`、`piece::strprintf`（`vsnprintf` ラッパー） | fault 時のみ一時的にヒープ | 診断 | 縮小可 |
 
 IO 表について補足すると、実際にハンドラが登録されているのは `0x040140`〜`0x0402DF` 付近（INTC / CLKCTL / T8 / T16 / ポート / BCU / WDT / RTC / SIF3 / サウンド関連）と `0x048120`〜`0x04813F`（HSDMA）程度、加えて semihosting の `0x060000` 以降のみである。
 
@@ -63,7 +63,7 @@ IO 表について補足すると、実際にハンドラが登録されてい�
 
 デバッグ・診断系をまとめてコンパイル時に外すオプションを導入する。ホスト版（`piece-emu`, `piece-emu-system`, headless）の挙動は変えない。
 
-現状、`core/` には `#ifdef` による切り替えが一切なく（`strfmt.hpp` の `std::format` 判定を除く）、**libretro 版にも shadow SRAM（1 MB）、ウォッチポイント/ブレークポイント検査、遅延スロット診断、逆アセンブラ、診断文字列整形がそのまま入っている**（`src/libretro/CMakeLists.txt` の `PIECE_LIBRETRO_SOURCES` はファイル単位で GDB / semihosting / ELF ローダを除外しているだけ）。
+現状、`core/` には `#ifdef` による切り替えが一切なく、**libretro 版にも shadow SRAM（1 MB）、ウォッチポイント/ブレークポイント検査、遅延スロット診断、逆アセンブラ、診断文字列整形がそのまま入っている**（`src/libretro/CMakeLists.txt` の `PIECE_LIBRETRO_SOURCES` はファイル単位で GDB / semihosting / ELF ローダを除外しているだけ）。
 
 不具合報告の手がかりを残したい libretro 版と、極限まで削りたいマイコン版で要求が異なるため、2 段階にする。
 
@@ -71,7 +71,7 @@ IO 表について補足すると、実際にハンドラが登録されてい�
 |---|---|---|---|
 | `PIECE_MINIMAL=0`（既定） | ホスト版 | なし | 全機能 |
 | `PIECE_MINIMAL=1` | libretro 版 | shadow SRAM、ウォッチポイント、ソフトウェアブレークポイント、遅延スロット違反の詳細診断 | fault の種別コードと PC を記録する軽量な診断（libretro では `retro_log` に出す） |
-| `PIECE_MINIMAL=2` | マイコン版（Pico 2 等） | レベル 1 に加え、逆アセンブラ（`cpu_disasm.cpp`）、`piece::format` / `std::string` による文字列整形、`StderrDiagSink`、レジスタダンプ整形 | fault コード + PC + 最小限のカウンタ（固定長リングに記録） |
+| `PIECE_MINIMAL=2` | マイコン版（Pico 2 等） | レベル 1 に加え、逆アセンブラ（`cpu_disasm.cpp`）、`piece::strprintf` / `std::string` による文字列整形、`StderrDiagSink`、レジスタダンプ整形 | fault コード + PC + 最小限のカウンタ（固定長リングに記録） |
 
 CMake 側は `option` / キャッシュ変数で `PIECE_MINIMAL` を受け、`target_compile_definitions(... PIECE_MINIMAL=<n>)` で全ライブラリに伝播させる。libretro の `PIECE_LIBRETRO_ONLY=ON` ビルドでは既定を 1 にする。
 
@@ -84,7 +84,7 @@ CMake 側は `option` / キャッシュ変数で `PIECE_MINIMAL` を受け、`ta
 | `Cpu::step`（`core/cpu_core.cpp:318`） | 毎命令 `breakpoints.empty()` を検査 | 除去 |
 | 遅延スロット検査（`core/cpu_core.cpp:350-380`） | 遅延分岐ごとに `DC_HARD/SOFT` を判定し `diag_fault/warn` | 実機相当の実行のみ残し、判定と診断は除去（レベル 1 では fault コードのみ記録でも可） |
 | 非整列アクセス（`core/bus.cpp:117,178,273,310`） | `DiagEvent` を組み立てて `diag_->report` | fault フラグとコード・アドレスの記録のみ |
-| 未定義命令（`core/cpu_core.cpp:68-79`） | 逆アセンブラ + `piece::format` で詳細文字列生成 | レベル 2 ではコードと PC のみ。逆アセンブラがリンクから外れる |
+| 未定義命令（`core/cpu_core.cpp:68-79`） | 逆アセンブラ + `piece::strprintf` で詳細文字列生成 | レベル 2 ではコードと PC のみ。逆アセンブラがリンクから外れる |
 
 #### 効果の性質
 
@@ -130,6 +130,7 @@ CMake 側は `option` / キャッシュ変数で `PIECE_MINIMAL` を受け、`ta
 ### 4.6 ヒープ・例外・標準ライブラリ依存
 
 - `std::function`、`std::vector` の実行時確保、`std::unordered_set`、`std::string` は、固定長配列・関数ポインタに置き換えるか、`PIECE_MINIMAL` で除外する。マイコン環境では起動時に一度だけ確保し、実行中はヒープを使わないのが望ましい（断片化と確保失敗の回避）。
+- 文字列整形は `vsnprintf` ベースの `piece::strprintf` に統一済み（2026-11-26、`std::format` と自前フォールバックを廃止）。newlib-nano の printf でも動く。arm-none-eabi では `uint32_t` が `unsigned long` なので、`%X` / `%u` の箇所は `-Wformat` 警告に従って `PRIX32` 等に直す。
 - 例外・RTTI を無効化してビルドできるようにする（`-fno-exceptions -fno-rtti`）。現状で例外を投げている箇所（ローダ等）はエラーコード返しにする。
 - iostream を使わない（libstdc++ のロケール関連が大量に引き込まれる）。
 - C++ 機能は libretro buildbot 制約（gcc-9 相当、`CLAUDE.md` 参照）の範囲に収まっているので、組み込み向け GCC でも概ね問題ないはず。
