@@ -237,6 +237,7 @@ Shared state: `LcdFrameBuf` (mutex-protected pixel snapshot; CPU calls `push()` 
 
 Key constants in `system_main.cpp`: `EVENT_INTERVAL = 10'000` cycles (SDL poll interval / max timer wake delay), `MIN_TICK_BURST = 2'000` cycles (minimum cycles before `do_tick()`).
 Fast-path inner loop activates when: no `--trace`, no break addresses, no `--max-cycles`, no watchpoints.
+`Cpu::dispatch_` is a 1024-entry table keyed by `insn >> 6` (`DISPATCH_SHIFT`): decoding only looks at bits[15:6] (class/op1/op2), and bits[5:0] are always operands extracted by the handler — keep it that way when adding instructions (sub-decode inside the handler if bits[5:0] ever matter). I/O handlers live in a sparse page table (`Bus::io_pages_`, 256-byte / 128-slot pages, allocated only where `register_io()` put a handler; look up via `io_slot()`, `nullptr` = no handler).
 `Bus::read16/fetch16` bypass `classify()` with inline fast paths: SRAM (`addr - SRAM_BASE < SRAM_WINDOW`) then Flash/open-bus (`addr >= FLASH_BASE`).
 `Cpu::h_mac` has O(1) open-bus fast path for pdwait (pointers at 0x1000000 always return 0xFFFF).
 `Timer16bit::tick()` O(1): `N = (tc+counts)/cra`, `final_tc = (tc+counts)%cra`; ISR is level-triggered (raise once == N times).
@@ -244,7 +245,7 @@ Fast-path inner loop activates when: no `--trace`, no break addresses, no `--max
 
 ## Flash Writeback (host PFI mutation)
 
-Two `FlashDevice` implementations live in the codebase: `FlatFlashRom` (read-only, default — used for bare-metal ELF runs and `piece-emu` without `--enable-flash-writeback`) and `Sst39vf` (full SST 39VF400A / 39VF160 model with CFI/Software-ID/Word-Program/Sector-Erase/Block-Erase/Chip-Erase + 4 KB sector dirty tracking). Bus owns `std::unique_ptr<FlashDevice>` and frontends call `Bus::install_flash_device(make_unique<Sst39vf>(...))` before `pfi_load()` for a writable boot.
+Two `FlashDevice` implementations live in the codebase: `FlatFlashRom` (read-only, default — used for bare-metal ELF runs and `piece-emu` without `--enable-flash-writeback`) and `Sst39vf` (full SST 39VF400A / 39VF160 model with CFI/Software-ID/Word-Program/Sector-Erase/Block-Erase/Chip-Erase + 4 KB sector dirty tracking). Bus owns `std::unique_ptr<FlashDevice>`; for a writable boot, frontends construct it with `Bus(sram_size, make_unique<Sst39vf>(...))` before `pfi_load()`. `Bus::install_flash_device()` still exists, but constructing a size-based `Bus` and then installing a device briefly holds two full flash images, so new code should use the constructor.
 
 `PfiWriteback` is the debounced flusher. CPU thread sets `last_dirty_us_` (atomic) on each clean→dirty transition via the Sst39vf callback. Main thread calls `PfiWriteback::poll(now_us)` each frame; when `now_us - last_dirty_us_ >= --writeback-debounce-ms` (default 2000 ms), it `pwrite`s every dirty 4 KB sector to the host PFI at `header.offset + sector_idx * 0x1000`, then `fsync`s. SIGINT/SIGTERM/normal exit invoke `shutdown_flush()` which bypasses the debounce. Sector-granular `pwrite` (no atomic-rename) is justified by the 4 KB locality of OS crash-consistency.
 

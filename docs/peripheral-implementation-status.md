@@ -597,7 +597,7 @@ T16 依存を回避し、カーネルの 4ms 完了サイクルを担保して�
 
 `Bus` のフラッシュ領域 (0xC00000+) は `std::unique_ptr<FlashDevice>` で抽象化されている。
 既定は読み出し専用の `FlatFlashRom`（ベアメタルテスト・ELF 起動向け、書き込みは無視）。
-PFI ブート時は `Bus::install_flash_device()` で `Sst39vf` に差し替えられ、CFI / 書き込みコマンドが有効化される。
+PFI ブート時は `Bus(sram_size, std::make_unique<Sst39vf>(...))` コンストラクタで最初から `Sst39vf` を渡し、CFI / 書き込みコマンドが有効化される（2026-11-26 以降。以前は既定の `FlatFlashRom` を確保してから `Bus::install_flash_device()` で差し替えていたため、起動時に Flash 2 枚分を確保していた。`install_flash_device()` は残してある）。
 
 `Sst39vf` は SST 39VF400A (4 Mbit / 512 KB / Device ID 0x2780) と SST 39VF160 (16 Mbit / 2 MB / Device ID 0x2782) の両方を一クラスでパラメタライズしてサポート。容量は PFI ヘッダの `pffs_end - 0xC00000` から次の 2 の累乗に切り上げて自動選択する (`Sst39vf::for_min_bytes()`)。
 

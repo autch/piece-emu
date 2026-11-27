@@ -32,9 +32,9 @@ The new emulator is modern C++; do not cargo-cult C idioms.
 | `#define R(n) context->core.r[n]` | No `this`, no refs | `uint32_t& r(int n) { return gpr_[n]; }` member fn |
 | `#define PSR (*(tPSR*)&s[0])` | Reinterpret-cast bitfield over raw word | A `Psr` struct/class with `bool n()`, `void set_n(bool)` accessors; or pack/unpack on read/write |
 | `union INST` with bitfields | Decode via bitfield layout | Prefer explicit masks/shifts: `uint16_t op1 = (insn >> 10) & 7;` — C++ bitfield layout is still implementation-defined |
-| `typedef void (*C33INST_EXEC)(PIEMU_CONTEXT*, INST)` | Function pointer table | `using Handler = void(*)(uint16_t);` in a `std::array<Handler, 65536>`, or a flat lambda array |
+| `typedef void (*C33INST_EXEC)(PIEMU_CONTEXT*, INST)` | Function pointer table | `using Handler = void(*)(Cpu&, uint16_t);` in a flat table. The new emulator keys it by `insn >> 6` (1024 entries, `Cpu::dispatch_`): decoding only looks at bits[15:6], and bits[5:0] are always operands extracted by the handler |
 | `PIEMU_CONTEXT*` everywhere | No encapsulation | Put CPU state in a class; instruction handlers become methods or free functions taking `CpuState&` |
-| `exec_ext_imm13` recursive eager model | Natural interrupt masking in single-thread | In C++ with the 65536-entry table, use the accumulation model: `pending_ext_[count_++] = imm13;` — interrupt masking is enforced by the single-threaded execution loop, not by recursion |
+| `exec_ext_imm13` recursive eager model | Natural interrupt masking in single-thread | In C++ with the flat dispatch table, use the accumulation model: `pending_ext_[count_++] = imm13;` — interrupt masking is enforced by the single-threaded execution loop, not by recursion |
 | `SDL_mutex` / `SDL_cond` for HALT | piemu is multi-threaded | New emulator is single-threaded (DESIGN_SPEC §2.1); HALT → compute next wake time → `nanosleep` or equivalent |
 
 ### §1–3 (state structure, encoding union, dispatch) in this document
@@ -174,8 +174,11 @@ void core_inst(PIEMU_CONTEXT* context, INST inst) {
 }
 ```
 
-The **new emulator** should use a 65536-entry table instead (DESIGN_SPEC §2.7), but the
-per-class sub-table layout above is a useful reference for understanding the decode structure.
+The **new emulator** uses a single flat table instead (DESIGN_SPEC §2.7): 1024 entries
+keyed by `insn >> 6` (bits[15:6] hold every class/op1/op2 field; bits[5:0] are always
+operands).  It started as a 65536-entry table keyed by the full instruction word and was
+shrunk on 2026-11-26.  The per-class sub-table layout above is still a useful reference
+for understanding the decode structure.
 
 ---
 
@@ -209,7 +212,7 @@ If the next instruction is ANOTHER EXT, the recursion goes one level deeper.
 The final target instruction calls one of the `ext_xxx()` functions which clears EXT1/EXT2.
 
 **Alternative for new emulator**: the DESIGN_SPEC §2.2 recommends the "accumulate then
-apply" model (same as the LLVM disassembler), which works better with a flat 65536-entry
+apply" model (same as the LLVM disassembler), which works better with a flat
 decode table.  In that model, `pending_ext[0]` and `pending_ext[1]` are cleared when any
 non-EXT instruction is decoded, regardless of whether it is extendable.
 
@@ -661,7 +664,7 @@ for (ub = 0; ub < 8; ub++) {
 
 ## 13. Complete Instruction Table (piemu function map)
 
-For convenience when building a 65536-entry table, the piemu dispatch maps to these handlers.
+For convenience when building the flat dispatch table (`Cpu::build_table()`), the piemu dispatch maps to these handlers.
 The new emulator should verify each against the CPU manual.
 
 **Class 0A** — `[op1][op2]`:

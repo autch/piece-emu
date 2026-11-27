@@ -28,7 +28,7 @@ P0（CPU コア・メモリ・ELF ローダ・セミホスティング・GDB RSP
 
 | 実装内容 | ファイル |
 |----------|---------|
-| 65536エントリ dispatch テーブル | `cpu_dispatch.cpp` |
+| 65536エントリ dispatch テーブル（2026-11-26 に `insn >> 6` で引く 1024 エントリ表へ縮小。設計仕様書 §2.7） | `cpu_dispatch.cpp` |
 | ext 蓄積→合成方式（方式2） | `cpu_core.cpp`, `cpu_impl.hpp` |
 | PSR フラグ（N, Z, V, C, IE, DS, MO, IL） | `cpu.hpp` (`Psr` struct) |
 | クラス別命令実装（Class 0〜6 全て） | `cpu_class0.cpp` 〜 `cpu_class6.cpp` |
@@ -58,7 +58,7 @@ P0（CPU コア・メモリ・ELF ローダ・セミホスティング・GDB RSP
 | 内蔵 IRAM 8 KB (0x000000–0x001FFF) | `bus.cpp` |
 | SRAM (0x100000–0x13FFFF) | `bus.cpp` |
 | Flash ROM (0xC00000〜) | `bus.cpp` |
-| register_io() による I/O ハンドラ登録機構 | `bus.hpp`, `bus.cpp` |
+| register_io() による I/O ハンドラ登録機構（2026-11-26 にフラット配列から 256 B 単位のまばらなページ表 `io_pages_` へ変更） | `bus.hpp`, `bus.cpp` |
 | read8/write8/read16/write16/read32/write32 の全幅サポート | `bus.cpp` |
 | SRAM ウォッチポイント + シャドウ SRAM（最終書き込みPC追跡） | `bus.hpp`, `bus.cpp` |
 
@@ -326,7 +326,7 @@ piece_soc_tests  :  54 tests / 7 suites
 | **§2.4 ディレイドブランチ** | ✅ in_delay_slot フラグで実装 |
 | **§2.5 GDB RSP** | ✅ ブレークポイント・ウォッチポイント・LLDB 拡張・非同期モード全実装 |
 | **§2.6 未定義命令はエミュレータフォルト** | ✅ h_undef で oops ダンプ |
-| **§2.7 65536エントリデコードテーブル** | ✅ cpu_dispatch.cpp |
+| **§2.7 65536エントリデコードテーブル** | ✅ cpu_dispatch.cpp（2026-11-26 に 1024 エントリ表へ縮小） |
 | **§3 信頼性確立の順序** | ✅ P0→P1→P2 順で実装、各フェーズでテスト確認 |
 | **エージェント統合（CLI完結, 終了コード, --trace）** | ✅ |
 | **コード・コメントは英語** | ✅ src/ 配下は英語のみ |

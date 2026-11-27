@@ -20,8 +20,12 @@ The LLVM disassembler is two-stage:
    raw immediate field from the `MCInst`, re-combines it with accumulated EXT values, then
    writes a comment (not the operand) showing the full extended value.
 
-The emulator disassembler should implement stage 1 with a 65536-entry lookup table (one
-entry per possible 16-bit instruction word), which makes stage 2 straightforward.
+The emulator's disassembler (`src/core/cpu_disasm.cpp`) implements stage 1 as a
+`switch` on the class / op1 / op2 fields.  The CPU execution path uses a separate flat
+dispatch table keyed by `insn >> 6` (1024 entries, `Cpu::dispatch_`): every opcode field
+lives in bits[15:6] and bits[5:0] are always operands, so one lookup decodes the
+instruction.  (That table was originally 65536 entries, one per 16-bit word; it was
+shrunk on 2026-11-26.)
 
 ---
 

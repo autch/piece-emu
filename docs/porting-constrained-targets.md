@@ -1,7 +1,7 @@
 # 省資源環境への移植とスリムダウン方策
 
 **作成日**: 2026-11-22
-**最終更新**: 2026-11-27（§9 に RG353M 実機での libretro コア計測を追加）
+**最終更新**: 2026-11-27（§9 に RG353M 実機での libretro コア計測を追加、§3 に実装後の値を併記）
 **状態**: 検討メモ・提案。§4.1（レベル 1）・§4.2・§4.3（ページ化のみ）・§4.4（二重確保の解消のみ）は実装済み（§9）。それ以外の速度・サイズの数値は特記なき限り机上の見積もりで、実測していない。
 **対象ディレクトリ**: `src/core/`, `src/soc/`, `src/board/`, `src/system/`, `src/libretro/`
 
@@ -38,14 +38,16 @@
 
 ホスト 64bit ビルド基準。Pico 等 32bit 環境ではポインタ・`std::function` が半分程度になるが、桁は変わらない。
 
+> 本節は本書作成時（2026-11-22）の内訳で、§4 の検討の出発点として残している。2026-11-26 の実装（§9）で、命令ディスパッチ表は 8 KB、IO ハンドラ表は約 50 KB、`PIECE_MINIMAL=1` の libretro コアでは shadow SRAM が 0 になった。各行の「→」の後が実装後の値。行番号は作成時点のもの。
+
 | 項目 | 場所 | サイズ | 用途 | 必要性 |
 |---|---|---|---|---|
 | ゲスト SRAM `sram_` | `core/bus.hpp` | 256 KB | エミュレーション本体 | **必須** |
 | ゲスト IRAM `iram_` | `core/bus.hpp` | 8 KB | エミュレーション本体 | **必須** |
-| `shadow_sram_` | `core/bus.hpp:229` | **1 MB**（SRAM 1 バイトごとに `uint32_t` の最終書き込み PC） | デバッグ（書き込み元追跡） | 不要（デバッグ専用） |
-| Flash イメージ `mem_` | `FlatFlashRom` / `Sst39vf` | 512 KB〜2 MB | Flash 内容のコピー | 内容は必須、**RAM 上に持つ必要はない** |
-| 命令ディスパッチ表 `Cpu::dispatch_` | `core/cpu.hpp:189` | 512 KB（32bit で 256 KB）= 65536 × 関数ポインタ | 命令デコード | 形を変えれば数 KB で済む |
-| IO ハンドラ表 `io_handlers_` | `core/bus.hpp:225` | 約 12 MB（32bit で約 6 MB）= `IOHANDLER_SPAN/2`（128K エントリ）× `std::function` 3 個 | IO レジスタ振り分け | 実際に使うのは数百エントリ |
+| `shadow_sram_` | `core/bus.hpp:229` | **1 MB**（SRAM 1 バイトごとに `uint32_t` の最終書き込み PC）→ `PIECE_MINIMAL=1` では 0 | デバッグ（書き込み元追跡） | 不要（デバッグ専用） |
+| Flash イメージ `mem_` | `FlatFlashRom` / `Sst39vf` | 512 KB〜2 MB（起動時は二重確保 → 1 枚のみ） | Flash 内容のコピー | 内容は必須、**RAM 上に持つ必要はない** |
+| 命令ディスパッチ表 `Cpu::dispatch_` | `core/cpu.hpp:189` | 512 KB（32bit で 256 KB）= 65536 × 関数ポインタ → 8 KB（`insn >> 6` で引く 1024 エントリ） | 命令デコード | 形を変えれば数 KB で済む |
+| IO ハンドラ表 `io_handlers_`（現 `io_pages_`） | `core/bus.hpp:225` | 約 12 MB（32bit で約 6 MB）= `IOHANDLER_SPAN/2`（128K エントリ）× `std::function` 3 個 → 約 50 KB（256 B 単位のページ表、使用ページのみ確保） | IO レジスタ振り分け | 実際に使うのは数百エントリ |
 | LCD 画素バッファ | `LcdFrameBuf::pixels`、`S6B0741::to_pixels()` 出力、`take()` 受け側 | 11 KB × 複数（1 画素 1 バイト） | フロントエンドへの受け渡し | 縮小可 |
 | `LcdRenderer::render_buf_` | `host/lcd_renderer.hpp` | ARGB × 拡大率 | SDL 描画 | SDL フロントエンド専用 |
 | サウンドリング `ring_` | `soc/peripheral_sound.hpp:122` | 8 KB | 音声出力 | 必須だがサイズは調整可 |
@@ -120,7 +122,7 @@ CMake 側は `option` / キャッシュ変数で `PIECE_MINIMAL` を受け、`ta
 - マイコンでは PFI をホスト側の不揮発メモリ（RP2350 なら XIP Flash）に置き、**読み出しはそこを直接メモリマップして参照**する。`FlashDevice` は既に抽象化されている（`core/flash_device.hpp`）ので、「外部ポインタを参照する読み出し専用 + 書き込みオーバーレイ」実装を追加する形にできる。
 - ゲストの Flash 書き込み（SST39VF の Word-Program / Sector-Erase）は、**書き込まれたセクタだけ 4 KB 単位で RAM にコピー**し、読み出しはオーバーレイを優先する。オーバーレイの枚数に上限を設け、溢れたら遅延書き戻しする。`Sst39vf` の dirty セクタ管理と `PfiWriteback` のデバウンスと同じ考え方で済む。
 - ホスト Flash への書き戻しは XIP を一時停止する必要がある（RP2350 では書き込み中は Flash 上のコードを実行できず、もう一方のコアも止める必要がある）ため、エミュレーション中ではなく一時停止時・終了時にまとめて行う。
-- `Bus` のコンストラクタが既定の `FlatFlashRom`（`flash_size` 分）を確保し、その後 `install_flash_device()` で差し替える現在の手順は、**起動時に Flash 2 枚分が同時に確保される**。コンストラクタに `FlashDevice` を直接渡すか、既定デバイスを空にして遅延確保する。
+- （§9 で解消済み）`Bus` のコンストラクタが既定の `FlatFlashRom`（`flash_size` 分）を確保し、その後 `install_flash_device()` で差し替える当時の手順は、**起動時に Flash 2 枚分が同時に確保される**。コンストラクタに `FlashDevice` を直接渡すか、既定デバイスを空にして遅延確保する。
 
 ### 4.5 LCD・音声バッファ
 
