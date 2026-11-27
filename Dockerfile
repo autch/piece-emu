@@ -7,7 +7,7 @@ FROM debian:trixie AS builder
 #   - no googletest (unit tests are disabled in libretro-only mode)
 #   - libusb-1.0-0-dev is kept so ripper builds
 RUN apt-get update \
-	&& apt-get install -y build-essential gcc g++ git cmake \
+	&& apt-get install -y build-essential gcc g++ git cmake ninja-build \
 		libusb-1.0-0-dev pkg-config \
 	&& apt-get clean
 
@@ -16,9 +16,9 @@ RUN mkdir /src/build
 
 WORKDIR /src/build
 
-RUN cmake ../src -DCMAKE_BUILD_TYPE=Release -DPIECE_LIBRETRO_ONLY=ON
+RUN cmake ../src -GNinja -DCMAKE_BUILD_TYPE=Release -DPIECE_LIBRETRO_ONLY=ON -DPIECE_LIBRETRO_MINIMAL=1
 
-RUN make -j
+RUN ninja
 
 # docker run --rm piece-libretro:aarch64 tar -C /out -cvf - . > piece-libretro-aarch64.tar
 FROM debian:trixie-slim AS runner
@@ -35,3 +35,4 @@ COPY --from=builder /src/src/libretro/README.md /out/libretro
 COPY --from=builder /src/build/tools/pfar /out/tools
 COPY --from=builder /src/build/tools/mkpfi /out/tools
 COPY --from=builder /src/build/tools/ripper /out/tools
+
