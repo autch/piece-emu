@@ -213,8 +213,6 @@ private:
     static void h_halt(Cpu&, uint16_t);
     static void h_pushn(Cpu&, uint16_t);
     static void h_popn(Cpu&, uint16_t);
-    static void h_brk(Cpu&, uint16_t);
-    static void h_retd(Cpu&, uint16_t);
     static void h_int(Cpu&, uint16_t);
     static void h_reti(Cpu&, uint16_t);
     static void h_call_rb(Cpu&, uint16_t);

@@ -3,8 +3,8 @@
 
 Coverage:
   Multiply:
-    mlt.h  %rd, %rs   — signed   16×16 → 64 (low in ALR, sign-ext in AHR)
-    mltu.h %rd, %rs   — unsigned 16×16 → 32 (low in ALR, AHR=0)
+    mlt.h  %rd, %rs   — signed   16×16 → 32 in ALR, AHR unchanged
+    mltu.h %rd, %rs   — unsigned 16×16 → 32 in ALR, AHR unchanged
     mlt.w  %rd, %rs   — signed   32×32 → 64 (ALR low, AHR high)
     mltu.w %rd, %rs   — unsigned 32×32 → 64 (ALR low, AHR high)
 
@@ -14,8 +14,9 @@ Coverage:
     Signed:   ... div0s %r0; div1 %r0 ×32; div2s %r0; div3s
               → ALR=quotient, AHR=remainder
 
-The .h-form multiply behaviour (AHR sign-extended) was determined by reading
-test_multiply.c rather than the quick reference — the latter only mentions ALR.
+The .h forms write ALR only and leave AHR unchanged (core CPU manual
+p.123-124 and §2.5.7).  Every multiply case pre-loads AHR with AHR_SENTINEL
+so a stray AHR write by the .h forms is detected.
 """
 
 from __future__ import annotations
@@ -44,17 +45,20 @@ def u_to_s16(x: int) -> int:
 
 # ---------------------------------------------------------------- Multiply oracle
 
+# Pre-loaded into AHR before every multiply case.
+AHR_SENTINEL = 0xA5A5C3C3
+
+
 def mlt_h(a: int, b: int) -> tuple[int, int]:
-    """signed 16x16 → 64-bit signed result, split into (alr, ahr)."""
+    """signed 16x16 → 32-bit result in ALR; AHR unchanged."""
     res = u_to_s16(a) * u_to_s16(b)
-    res64 = res & MASK64
-    return res64 & MASK32, (res64 >> 32) & MASK32
+    return res & MASK32, AHR_SENTINEL
 
 
 def mltu_h(a: int, b: int) -> tuple[int, int]:
-    """unsigned 16x16 → 32-bit result in ALR, AHR = 0."""
+    """unsigned 16x16 → 32-bit result in ALR; AHR unchanged."""
     res = (a & 0xFFFF) * (b & 0xFFFF)
-    return res & MASK32, 0
+    return res & MASK32, AHR_SENTINEL
 
 
 def mlt_w(a: int, b: int) -> tuple[int, int]:
@@ -197,13 +201,15 @@ def emit_mul_case(buf: list[str], op: MulOp, vi: int, a: int, b: int) -> None:
     buf.append(f"""static int case_{cid}(void) {{
     uint32_t alr, ahr;
     asm volatile(
+        "ld.w %%ahr, %4\\n"
         "ld.w %%r0, %2\\n"
         "ld.w %%r1, %3\\n"
         "{op.name} %%r0, %%r1\\n"
         "ld.w %0, %%alr\\n"
         "ld.w %1, %%ahr\\n"
         : "=r"(alr), "=r"(ahr)
-        : "r"((uint32_t){a:#010x}u), "r"((uint32_t){b:#010x}u)
+        : "r"((uint32_t){a:#010x}u), "r"((uint32_t){b:#010x}u),
+          "r"((uint32_t){AHR_SENTINEL:#010x}u)
         : "r0", "r1"
     );
     CHECK({cid}, alr == {alr_exp:#010x}u);

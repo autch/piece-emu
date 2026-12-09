@@ -45,8 +45,13 @@ void Cpu::build_table(std::array<Handler, DISPATCH_SIZE>& t) {
                     break;
                 case 2:
                     switch (op2_f) {
-                    case 0: t[i] = h_brk;  break;
-                    case 1: t[i] = h_retd; break;
+                    // brk / retd are ICE debug-mode instructions (debug
+                    // vectors at 0x0/0x8/0xC, DCR.DM).  piece-emu does not
+                    // model debug mode, and nothing (P/ECE kernel, SDK,
+                    // semihosting, the GDB stub) uses them, so they fault
+                    // as undefined instead of silently misbehaving.
+                    case 0: t[i] = h_undef; break; // brk
+                    case 1: t[i] = h_undef; break; // retd
                     case 2: t[i] = h_int;  break;
                     case 3: t[i] = h_reti; break;
                     }

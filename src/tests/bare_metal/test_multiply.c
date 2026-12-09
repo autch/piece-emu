@@ -2,8 +2,9 @@
 //
 // Instructions: mlt.h, mltu.h, mlt.w, mltu.w, mac
 //
-// mlt.h:  ALR:AHR = sign_ext16(rd) * sign_ext16(rs)   (16×16 signed → 64)
-// mltu.h: ALR:AHR = zero_ext16(rd) * zero_ext16(rs)   (16×16 unsigned → 64)
+// mlt.h:  ALR = sign_ext16(rd) * sign_ext16(rs)   (16×16 signed → 32, AHR unchanged)
+// mltu.h: ALR = zero_ext16(rd) * zero_ext16(rs)   (16×16 unsigned → 32, AHR unchanged)
+//         (core CPU manual p.123-124, §2.5.7)
 // mlt.w:  ALR:AHR = sign32(rd) * sign32(rs)            (32×32 signed → 64)
 // mltu.w: ALR:AHR = uint32(rd) * uint32(rs)            (32×32 unsigned → 64)
 // mac:    ALR:AHR += R0 * rs   (rd field fixed to 0000 = R0 in encoding)
@@ -19,6 +20,12 @@ static uint32_t read_alr(void) {
 static uint32_t read_ahr(void) {
     uint32_t v; asm volatile("ld.w %0, %%ahr" : "=r"(v)); return v;
 }
+static void write_ahr(uint32_t v) {
+    asm volatile("ld.w %%ahr, %0" : : "r"(v));
+}
+
+// Pre-loaded into AHR before the .h forms, which must leave it unchanged.
+#define AHR_SENTINEL 0xA5A5C3C3u
 
 // ============================================================================
 // mlt.h: signed 16×16 multiply
@@ -26,39 +33,42 @@ static uint32_t read_ahr(void) {
 static int test_mlt_h_positive(void) {
     // 3 * 4 = 12
     uint32_t a = 3, b = 4;
+    write_ahr(AHR_SENTINEL);
     asm volatile(
         "ld.w %%r0, %0\n"
         "ld.w %%r1, %1\n"
         "mlt.h %%r0, %%r1\n"
         : : "r"(a), "r"(b) : "r0", "r1");
     CHECK(read_alr() == 12u, 1);
-    CHECK(read_ahr() == 0u, 2);
+    CHECK(read_ahr() == AHR_SENTINEL, 2);
     return 0;
 }
 
 static int test_mlt_h_negative(void) {
-    // -1 * 5 = -5: ALR=0xFFFFFFFB, AHR=0xFFFFFFFF
+    // -1 * 5 = -5: ALR=0xFFFFFFFB, AHR unchanged
     uint32_t a = 0xFFFFFFFFu, b = 5; /* a low16=0xFFFF=-1 signed */
+    write_ahr(AHR_SENTINEL);
     asm volatile(
         "ld.w %%r0, %0\n"
         "ld.w %%r1, %1\n"
         "mlt.h %%r0, %%r1\n"
         : : "r"(a), "r"(b) : "r0", "r1");
     CHECK(read_alr() == 0xFFFFFFFBu, 3);
-    CHECK(read_ahr() == 0xFFFFFFFFu, 4);
+    CHECK(read_ahr() == AHR_SENTINEL, 4);
     return 0;
 }
 
 static int test_mlt_h_max(void) {
     // 0x7FFF * 0x7FFF = 32767 * 32767 = 1073676289 = 0x3FFF0001
     uint32_t a = 0x7FFF;
+    write_ahr(AHR_SENTINEL);
     asm volatile(
         "ld.w %%r0, %0\n"
         "ld.w %%r1, %%r0\n"
         "mlt.h %%r0, %%r1\n"
         : : "r"(a) : "r0", "r1");
     CHECK(read_alr() == 0x3FFF0001u, 5);
-    CHECK(read_ahr() == 0u, 6);
+    CHECK(read_ahr() == AHR_SENTINEL, 6);
     return 0;
 }
 
@@ -68,23 +78,25 @@ static int test_mlt_h_max(void) {
 static int test_mltu_h(void) {
     // 0xFFFF * 0xFFFF = 65535 * 65535 = 4294836225 = 0xFFFE0001
     uint32_t a = 0xFFFF;
+    write_ahr(AHR_SENTINEL);
     asm volatile(
         "ld.w %%r0, %0\n"
         "ld.w %%r1, %%r0\n"
         "mltu.h %%r0, %%r1\n"
         : : "r"(a) : "r0", "r1");
     CHECK(read_alr() == 0xFFFE0001u, 7);
-    CHECK(read_ahr() == 0u, 8);
+    CHECK(read_ahr() == AHR_SENTINEL, 8);
 
     // 256 * 256 = 65536 = 0x00010000
     uint32_t b = 256;
+    write_ahr(AHR_SENTINEL);
     asm volatile(
         "ld.w %%r0, %0\n"
         "ld.w %%r1, %%r0\n"
         "mltu.h %%r0, %%r1\n"
         : : "r"(b) : "r0", "r1");
     CHECK(read_alr() == 65536u, 9);
-    CHECK(read_ahr() == 0u, 10);
+    CHECK(read_ahr() == AHR_SENTINEL, 10);
     return 0;
 }
 

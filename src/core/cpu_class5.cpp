@@ -103,7 +103,7 @@ void Cpu::h_mlt_h(Cpu& cpu, uint16_t insn) {
     int32_t b = static_cast<int16_t>(cpu.state.r[i.rs()]);
     int64_t res = int64_t(a) * b;
     cpu.state.alr = static_cast<uint32_t>(res);
-    cpu.state.ahr = static_cast<uint32_t>(res >> 32);
+    // AHR is left unchanged (manual p.123-124: alr <- rd(15:0) x rs(15:0)).
 }
 void Cpu::h_mltu_h(Cpu& cpu, uint16_t insn) {
     Insn i{insn};
@@ -112,7 +112,7 @@ void Cpu::h_mltu_h(Cpu& cpu, uint16_t insn) {
     uint32_t b = cpu.state.r[i.rs()] & 0xFFFF;
     uint64_t res = uint64_t(a) * b;
     cpu.state.alr = static_cast<uint32_t>(res);
-    cpu.state.ahr = static_cast<uint32_t>(res >> 32);
+    // AHR is left unchanged (manual p.123-124: alr <- rd(15:0) x rs(15:0)).
 }
 void Cpu::h_mlt_w(Cpu& cpu, uint16_t insn) {
     Insn i{insn};

@@ -38,8 +38,10 @@ SIGN_BIT = 0x80000000
 
 
 def clamp_count(n: int) -> int:
-    """S1C33 shifts/rotates: 0..7 = exact, ≥8 → 8 (per imm4 encoding)."""
-    return min(n & 0xFF, 8)
+    """S1C33 shifts/rotates: only bits[3:0] count; 0..7 = exact, 1xxx → 8
+    (imm4 and rs(3:0) alike, manual §2.5.9).  So 9..15 → 8, 16 → 0, 24 → 8."""
+    v = n & 0xF
+    return 8 if v & 8 else v
 
 
 def srl(rs: int, n: int) -> int:
@@ -227,10 +229,11 @@ def emit_shift_imm(buf: list[str], op: ShiftOp) -> int:
 
 
 def emit_shift_reg(buf: list[str], op: ShiftOp) -> int:
-    """reg form: srl %rd, %rs (count in rs, range 0..8)."""
+    """reg form: srl %rd, %rs (count in rs; only rs(3:0) is significant)."""
     n = 0
     form_idx = 1
-    REG_AMOUNTS = [0, 1, 2, 4, 7, 8]
+    # 9..31 check that only rs(3:0) counts (1xxx → 8, upper bits ignored).
+    REG_AMOUNTS = [0, 1, 2, 4, 7, 8, 9, 15, 16, 17, 24, 31]
     REG_RS_VALUES = [0, 1, 0xFFFFFFFF, 0x80000000, 0x55555555, 0x12345678]
     for vi, (rs_val, sh) in enumerate(((v, s) for v in REG_RS_VALUES for s in REG_AMOUNTS)):
         cid = case_id(op.op_idx, form_idx, vi)

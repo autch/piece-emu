@@ -85,10 +85,19 @@ void Cpu::h_rl_rd_imm4(Cpu& cpu, uint16_t insn) {
 
 // Register-form shift / rotate.  Same flag rule as imm4 form: only Z and N
 // change; C, V, MO, DS preserved (see comment on h_srl_rd_imm4 above).
+//
+// Shift count: only rs(3:0) is significant; 0..7 shift by that amount and
+// 1xxx shifts by 8, exactly like the imm4 form (manual §2.5.9).  rs = 9..15
+// therefore shifts by 8 and rs = 16 by 0.
+static int reg_shift_amt(uint32_t rs) {
+    uint32_t v = rs & 0xF;
+    return (v & 8) ? 8 : static_cast<int>(v);
+}
+
 void Cpu::h_srl_rd_rs(Cpu& cpu, uint16_t insn) {
     Insn i{insn};
     cpu.flush_ext();
-    int n = cpu.state.r[i.rs()] & 0x1F;
+    int n = reg_shift_amt(cpu.state.r[i.rs()]);
     uint32_t r = cpu.state.r[i.rd()] >> n;
     cpu.state.r[i.rd()] = r;
     cpu.state.psr.set_nz(r);
@@ -96,7 +105,7 @@ void Cpu::h_srl_rd_rs(Cpu& cpu, uint16_t insn) {
 void Cpu::h_sll_rd_rs(Cpu& cpu, uint16_t insn) {
     Insn i{insn};
     cpu.flush_ext();
-    int n = cpu.state.r[i.rs()] & 0x1F;
+    int n = reg_shift_amt(cpu.state.r[i.rs()]);
     uint32_t r = cpu.state.r[i.rd()] << n;
     cpu.state.r[i.rd()] = r;
     cpu.state.psr.set_nz(r);
@@ -104,7 +113,7 @@ void Cpu::h_sll_rd_rs(Cpu& cpu, uint16_t insn) {
 void Cpu::h_sra_rd_rs(Cpu& cpu, uint16_t insn) {
     Insn i{insn};
     cpu.flush_ext();
-    int n = cpu.state.r[i.rs()] & 0x1F;
+    int n = reg_shift_amt(cpu.state.r[i.rs()]);
     int32_t r = static_cast<int32_t>(cpu.state.r[i.rd()]) >> n;
     cpu.state.r[i.rd()] = static_cast<uint32_t>(r);
     cpu.state.psr.set_nz(static_cast<uint32_t>(r));
@@ -112,7 +121,7 @@ void Cpu::h_sra_rd_rs(Cpu& cpu, uint16_t insn) {
 void Cpu::h_sla_rd_rs(Cpu& cpu, uint16_t insn) {
     Insn i{insn};
     cpu.flush_ext();
-    int n = cpu.state.r[i.rs()] & 0x1F;
+    int n = reg_shift_amt(cpu.state.r[i.rs()]);
     uint32_t r = cpu.state.r[i.rd()] << n;
     cpu.state.r[i.rd()] = r;
     cpu.state.psr.set_nz(r);
@@ -120,7 +129,7 @@ void Cpu::h_sla_rd_rs(Cpu& cpu, uint16_t insn) {
 void Cpu::h_rr_rd_rs(Cpu& cpu, uint16_t insn) {
     Insn i{insn};
     cpu.flush_ext();
-    int n = cpu.state.r[i.rs()] & 0x1F;
+    int n = reg_shift_amt(cpu.state.r[i.rs()]);
     uint32_t v = cpu.state.r[i.rd()];
     uint32_t r = n ? std::rotr(v, n) : v;
     cpu.state.r[i.rd()] = r;
@@ -129,7 +138,7 @@ void Cpu::h_rr_rd_rs(Cpu& cpu, uint16_t insn) {
 void Cpu::h_rl_rd_rs(Cpu& cpu, uint16_t insn) {
     Insn i{insn};
     cpu.flush_ext();
-    int n = cpu.state.r[i.rs()] & 0x1F;
+    int n = reg_shift_amt(cpu.state.r[i.rs()]);
     uint32_t v = cpu.state.r[i.rd()];
     uint32_t r = n ? std::rotl(v, n) : v;
     cpu.state.r[i.rd()] = r;

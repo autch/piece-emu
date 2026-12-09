@@ -52,20 +52,6 @@ void Cpu::h_popn(Cpu& cpu, uint16_t insn) {
     }
 }
 
-void Cpu::h_brk(Cpu& cpu, uint16_t) {
-    cpu.flush_ext();
-    cpu.do_trap(0, 0);
-}
-
-void Cpu::h_retd(Cpu& cpu, uint16_t) {
-    // ret.d: delayed return — pops PSR and PC, executes delay slot, then jumps
-    cpu.flush_ext();
-    uint32_t ret_addr = cpu.bus().read32(cpu.state.sp); cpu.state.sp += 4;
-    cpu.state.psr.raw = cpu.bus().read32(cpu.state.sp); cpu.state.sp += 4;
-    cpu.state.in_delay_slot = true;
-    cpu.state.delay_target  = ret_addr;
-}
-
 void Cpu::h_int(Cpu& cpu, uint16_t insn) {
     cpu.flush_ext();
     int vec = Insn{insn}.imm2();
