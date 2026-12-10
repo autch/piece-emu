@@ -26,7 +26,7 @@ For delayed variants we also probe a 'delay-slot ran' flag that should be 1
 unconditionally (delay slot executes even when branch not taken? — actually
 the slot ALWAYS executes once dispatch begins, regardless of cond outcome).
 
-NOTE on jp.d %rb: forbidden (hardware bug, see CLAUDE.md). Skipped here.
+NOTE on jp.d %rb: forbidden (hardware bug, see AGENTS.md). Skipped here.
 """
 
 from __future__ import annotations

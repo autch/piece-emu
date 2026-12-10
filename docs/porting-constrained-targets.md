@@ -135,7 +135,7 @@ CMake 側は `option` / キャッシュ変数で `PIECE_MINIMAL` を受け、`ta
 - 文字列整形は `vsnprintf` ベースの `piece::strprintf` に統一済み（2026-11-26、`std::format` と自前フォールバックを廃止）。newlib-nano の printf でも動く。arm-none-eabi では `uint32_t` が `unsigned long` なので、`%X` / `%u` の箇所は `-Wformat` 警告に従って `PRIX32` 等に直す。
 - 例外・RTTI を無効化してビルドできるようにする（`-fno-exceptions -fno-rtti`）。現状で例外を投げている箇所（ローダ等）はエラーコード返しにする。
 - iostream を使わない（libstdc++ のロケール関連が大量に引き込まれる）。
-- C++ 機能は libretro buildbot 制約（gcc-9 相当、`CLAUDE.md` 参照）の範囲に収まっているので、組み込み向け GCC でも概ね問題ないはず。
+- C++ 機能は libretro buildbot 制約（gcc-9 相当、`AGENTS.md` 参照）の範囲に収まっているので、組み込み向け GCC でも概ね問題ないはず。
 
 ---
 

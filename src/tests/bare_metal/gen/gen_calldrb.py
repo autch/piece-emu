@@ -17,7 +17,7 @@ Target functions: static naked functions containing just `ret`.  We pass the
 function pointer via an inline-asm operand (register) since loading a symbol
 via `ld.w %rN, symbol` is target-dependent.
 
-NOTE: jp.d %rb is omitted here — it's flagged as a hardware bug in CLAUDE.md
+NOTE: jp.d %rb is omitted here — it's flagged as a hardware bug in AGENTS.md
 ("delay slot not executed when DMA is active"); verifying emulator behavior
 would require a return path from the target, which jp.d does not provide.
 """

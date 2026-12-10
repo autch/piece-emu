@@ -569,7 +569,7 @@ T16 依存を回避し、カーネルの 4ms 完了サイクルを担保して�
 - F12: PNG スクリーンショット保存 (`piece_YYYYMMDD_HHMMSS_mmm.png`)
 - Escape: 終了
 
-スレッドモデル (詳細は `CLAUDE.md` 参照):
+スレッドモデル (詳細は `AGENTS.md` 参照):
 - `piece-sdl` (メイン): SDL3 イベントポーリング + `LcdRenderer::render()`
 - `piece-cpu` (`std::thread`): `CpuRunner::run()` = CPU ステップ + ペリフェラル tick
 - `piece-gdb` (オプション): GDB RSP 非同期サーバ
