@@ -67,22 +67,21 @@ TEST_F(T16Fixture, PRUN_Zero_NoCount) {
 // ---------------------------------------------------------------------------
 // CRB match raises T16_CRB0 IRQ and resets TC (period = CRB+1).
 //
-// CRB=3, cpc=2: TC sequence 0,1,2,3,0,1,... per the S1C33209 tech manual III-4.
-// tick(4) → 3 TC ticks → TC reaches 3 == CRB → IRQ fires.  TC=3 until next
-// tick (the reset takes one clock).
+// CRB=3, cpc=2: TC sequence 0,1,2,3,0,1,...  The interrupt and the reset are the
+// same event, on the 3 → 0 edge (S1C33209 Technical Manual III-4, fig. 4.2).
 // ---------------------------------------------------------------------------
 TEST_F(T16Fixture, CRB_Match_IRQ_And_TC_Reset) {
     enable_crb0_irq();
     set_crb(3);
     set_ctl(0x01); // PRUN=1
 
-    t16.tick(4); // 3 TC ticks → TC = 3 = CRB, IRQ fires
-    EXPECT_EQ(30, last_irq) << "T16_CRB0 trap number must be 30";
-    EXPECT_EQ(3,  t16.tc())  << "TC holds CRB value on the matching tick";
+    t16.tick(4); // 3 TC ticks → TC = 3 = CRB
+    EXPECT_EQ(3,  t16.tc());
+    EXPECT_EQ(-1, last_irq) << "no interrupt before the reset edge";
 
-    // Next TC tick wraps to 0 (real HW: reset on the following clock edge).
-    t16.tick(6); // one more TC tick (cpc=2)
-    EXPECT_EQ(0, t16.tc()) << "TC wraps to 0 on the tick after CRB match";
+    t16.tick(6); // 4th TC tick: reset and interrupt together
+    EXPECT_EQ(0,  t16.tc());
+    EXPECT_EQ(30, last_irq) << "T16_CRB0 trap number must be 30";
 }
 
 // ---------------------------------------------------------------------------
@@ -95,9 +94,11 @@ TEST_F(T16Fixture, CRA_Match_IRQ_No_TC_Reset) {
     set_cra(3);
     set_ctl(0x01); // PRUN=1
 
-    t16.tick(4); // 3 TC ticks (cpc=2) → TC reaches 3 == CRA → match
+    t16.tick(4); // 3 TC ticks (cpc=2) → TC = 3 = CRA
+    EXPECT_EQ(-1, last_irq) << "the match takes effect as TC leaves CRA";
+    t16.tick(6); // 4th TC tick
     EXPECT_EQ(31, last_irq) << "T16_CRA0 trap number must be 31";
-    EXPECT_EQ(3,  t16.tc())  << "TC must not be reset by CRA match";
+    EXPECT_EQ(4,  t16.tc())  << "TC must not be reset by CRA match";
 }
 
 // ---------------------------------------------------------------------------
@@ -144,10 +145,10 @@ TEST_F(T16Fixture, Both_CRA_And_CRB_Match_Same_Tick) {
     set_crb(3);
     set_ctl(0x01); // PRUN=1
 
-    t16.tick(4); // 3 TC ticks: TC reaches 3 → both CRA and CRB match
+    t16.tick(6); // 4 TC ticks: TC leaves 3 → both CRA and CRB match
     EXPECT_NE(0, intc.reg(34) & (1 << 2)) << "CRB0 ISR must be set";
     EXPECT_NE(0, intc.reg(34) & (1 << 3)) << "CRA0 ISR must be set";
-    EXPECT_EQ(3, t16.tc()) << "TC holds CRB value on match (wraps on next tick)";
+    EXPECT_EQ(0, t16.tc()) << "TC resets on the CRB match";
 }
 
 // ---------------------------------------------------------------------------
@@ -164,8 +165,6 @@ TEST_F(T16Fixture, NextWakeCycle_Stopped_ReturnsMax) {
 //
 // CRA=100, TC=0, cpc=2: next_wake_cycle() returns some finite value.
 // Ticking to that value must raise T16_CRA0 (trap 31).
-// Note: due to the '>=' boundary in tick(), one extra increment may occur
-// at the exact boundary cycle, so we do not assert TC==0 here.
 // ---------------------------------------------------------------------------
 TEST_F(T16Fixture, NextWakeCycle_BeforeCRA) {
     enable_cra0_irq();
@@ -206,7 +205,8 @@ TEST_F(T16Fixture, NextWakeCycle_AfterCRA) {
 // next_wake_cycle: CRB fires before CRA → predicted correctly
 //
 // CRA=100, CRB=30, TC=0, cpc=2.
-// CRB fires at 30 increments = cycle 60, before CRA at cycle 200.
+// TC=30 after the count at cycle 58; the count at cycle 60 resets it and raises
+// the interrupt.  CRA is above CRB and never matches.
 // next_wake_cycle() must return 60.
 // ---------------------------------------------------------------------------
 TEST_F(T16Fixture, NextWakeCycle_CRB_Before_CRA) {
@@ -218,4 +218,57 @@ TEST_F(T16Fixture, NextWakeCycle_CRB_Before_CRA) {
     EXPECT_EQ(static_cast<uint64_t>(30) * 2, wake) << "CRB fires first at 60 cycles";
     t16.tick(wake);
     EXPECT_EQ(30, last_irq) << "T16_CRB0 must fire at next_wake_cycle()";
+}
+
+// ---------------------------------------------------------------------------
+// One interrupt per period, at the same cycles, however often tick() is called.
+//
+// S1C33209 Technical Manual III-4, fig. 4.2/4.3: one compare A and one compare B
+// event per CRB+1 clocks.  A tick landing exactly on TC == CRB used to raise
+// compare B, and the following tick raised it again.
+// ---------------------------------------------------------------------------
+TEST_F(T16Fixture, OneInterruptPerPeriodForAnyTickStep) {
+    constexpr uint16_t CRA = 2, CRB = 5;             // values of fig. 4.2
+    constexpr uint64_t CPC = 2, PERIOD = (CRB + 1) * CPC, END = 40 * PERIOD;
+    for (uint64_t step : {1u, 2u, 3u, 5u, 7u, 11u}) {
+        SCOPED_TRACE(step);
+        InterruptController ic;
+        Timer16bit t(0);
+        Bus b;
+        ClockControl ck;
+        unsigned a_count = 0, b_count = 0;
+        ck.attach(b);
+        ic.attach(b, [&](int no, int) { (no == 30 ? b_count : a_count)++; });
+        t.attach(b, ic, ck);
+        b.write16(0x040146, 0x0900);
+        b.write16(INTC_BASE + 6, 0x0003);
+        b.write16(INTC_BASE + 18, 0x000C);           // CRA0 and CRB0 enabled
+        b.write16(T16_BASE + 0, CRA);
+        b.write16(T16_BASE + 2, CRB);
+        b.write16(T16_BASE + 6, 0x01);
+        for (uint64_t c = 0; c < END; c += step) {
+            t.tick(c);
+            const uint64_t counts = c / CPC + 1;     // the first is at cycle 0
+            ASSERT_EQ(counts % (CRB + 1), t.tc()) << "cycle " << c;
+            ASSERT_EQ(counts / (CRB + 1), b_count) << "cycle " << c;
+            ASSERT_EQ((counts + CRB - CRA) / (CRB + 1), a_count) << "cycle " << c;
+        }
+    }
+}
+
+// The interrupt is raised at next_wake_cycle(), not a clock before or after.
+TEST_F(T16Fixture, NextWakeCycle_IsExact) {
+    bus.write16(INTC_BASE + 6,  0x0003);
+    bus.write16(INTC_BASE + 18, 0x000C);
+    set_cra(2);
+    set_crb(5);
+    set_ctl(0x01);
+    for (int trap : {31, 30, 31, 30, 31, 30}) {
+        const uint64_t wake = t16.next_wake_cycle();
+        last_irq = -1;
+        t16.tick(wake - 1);
+        EXPECT_EQ(-1, last_irq) << "early at " << wake;
+        t16.tick(wake);
+        EXPECT_EQ(trap, last_irq) << "missing at " << wake;
+    }
 }

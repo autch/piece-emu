@@ -216,6 +216,11 @@ rT16CTL ビット: PRUN[0], PRESET[1], PTM[2], CKSL[3], OUTINV[4], SELCRB[5], SE
   の図4.4 (`CRxA=3, CRxB=5`) のカウンタ値シーケンス `0,1,2,3,4,5,0,1,...` が根拠。
   CRA は周期内の比較ポイントで、TMx 出力ピンのトグルと CRA IRQ を発生する
   (TC はリセットしない)。
+- **割り込みは一致の次のクロックで、1 周期に 1 回だけ発生する**。同 III-4 の図 4.2 / 4.3 では、
+  コンペア B 割り込みと TC のリセットは CRB → 0 の遷移で同時に起こる（CRA は CRA → CRA+1）。
+  TC == CRB の時点で割り込みを出すと、`tick()` がそこで区切れたときに次の `tick()` が同じ一致を
+  もう一度数えてしまう。`tick()` と `refresh_wake()` は `counts_to_match()` を共用し、
+  `next_wake_cycle()` は割り込みが発生するサイクルと正確に一致する。
 - **SELFM ビット (bit 6) はクロック出力ファインモードの選択**。`SELFM=1` の場合、
   比較は `CRxA[15:1]` vs `TCx[14:0]` となり、`CRxA[0]` で入力クロックの立ち上がり/
   半周期遅れの立ち下がりを選択して出力デューティーを調整できる。
@@ -233,7 +238,7 @@ rT16CTL ビット: PRUN[0], PRESET[1], PTM[2], CKSL[3], OUTINV[4], SELCRB[5], SE
   ファインモードで CRA の半周期刻みデューティー調整を使う。
 - Ch.4 (USB 6MHz): CRA=(clkp1+1)/2-1, CRB=clkp1-1, SELFM=0。P26 出力クロック。
 
-**ユニットテスト**: [src/tests/unit/test_peripheral_t16.cpp](../src/tests/unit/test_peripheral_t16.cpp) — 10テスト
+**ユニットテスト**: [src/tests/unit/test_peripheral_t16.cpp](../src/tests/unit/test_peripheral_t16.cpp) — 12テスト
 
 ---
 
@@ -329,7 +334,7 @@ K6[0]=A,  K6[1]=B,   K6[2]=START
 | CpuInsnFixture | core | 28 | CPU命令実行 |
 | IntcFixture | soc | 8 | 割り込みコントローラ |
 | T8Fixture | soc | 7 | 8bitタイマ |
-| T16Fixture | soc | 10 | 16bitタイマ |
+| T16Fixture | soc | 12 | 16bitタイマ |
 | PortCtrlFixture | soc | 10 | ポートコントローラ |
 | RtcFixture | soc | 7 | クロックタイマ (RTC) |
 | Sif3Fixture | soc | 9 | シリアルI/F3 (LCD) + HSDMA インライン DMA |

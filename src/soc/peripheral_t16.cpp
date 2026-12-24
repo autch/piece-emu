@@ -5,42 +5,45 @@
 
 static constexpr uint32_t T16_BASE = 0x048180;
 
+// Number of input clocks until the compare match with `cmp` takes effect, i.e.
+// until the clock that moves TC on from `cmp`.
+//
+// S1C33209 Technical Manual (FUNCTION PART) III-4, fig. 4.2 and 4.3: with
+// CRB = 5 the counter runs 0,1,2,3,4,5,0,...  Compare match B, its interrupt
+// and the counter reset are one event on the 5 -> 0 edge, once per CRB+1
+// clocks.  Compare match A likewise occurs as TC leaves CRA.
+//
+// tick() and refresh_wake() both use this, so the predicted wake point is the
+// exact clock on which tick() raises the interrupt.
+uint64_t Timer16bit::counts_to_match(uint16_t cmp) const
+{
+    if (crb_ == 0) // free-running: wraps at 0x10000
+        return static_cast<uint64_t>(static_cast<uint16_t>(cmp - tc_)) + 1u;
+    // TC above CRB (register rewritten while counting) resets on the next clock.
+    const uint64_t tc = std::min(tc_, crb_);
+    return (tc <= cmp) ? cmp - tc + 1u
+                       : static_cast<uint64_t>(crb_) + 1u - tc + cmp + 1u;
+}
+
 // Recompute cached_wake_ from current state.
-// Mirrors next_wake_cycle() logic but writes the result to cached_wake_.
+//
+// TC always counts 0 -> CRB -> 0 (period = CRB+1).  CRA never resets TC.
+// SELFM (CTL bit 6) only selects the fine mode of the TMx output waveform; it
+// does not change which register resets TC, and its effect on the output pin
+// is not modelled.
 void Timer16bit::refresh_wake()
 {
-    if (!(ctl_ & 0x01)) { cached_wake_ = UINT64_MAX; return; }
+    cached_wake_ = UINT64_MAX;
+    if (!(ctl_ & 0x01)) return;
     uint64_t cpc = cycles_per_count();
-    if (cpc == 0)        { cached_wake_ = UINT64_MAX; return; }
+    if (cpc == 0) return;
 
-    // S1C33209 Tech Manual III-4: TC always counts 0 → CRB → 0 (period = CRB+1).
-    // CRA is a plain compare-match that fires CRA IRQ and toggles the TMx
-    // output pin (no TC reset).  SELFM (CTL bit 6) selects "fine mode" for
-    // the CRA-driven output waveform duty (CRA[15:1] vs TC[14:0] with
-    // CRA[0] picking a half-cycle offset) — it does NOT change which
-    // register resets TC.  We don't model fine-mode output fidelity; the
-    // emulator fires CRA IRQ when TC == CRA regardless.
-    uint64_t wake = UINT64_MAX;
-    uint64_t counts_to_crb = UINT64_MAX;
-
-    if (crb_ != 0) {
-        counts_to_crb = (tc_ < crb_)
-            ? static_cast<uint64_t>(crb_ - tc_)
-            : static_cast<uint64_t>(crb_);
-        wake = std::min(wake, next_tick_cycle_ + counts_to_crb * cpc);
-    }
-    if (cra_ != 0) {
-        uint64_t counts_to_cra;
-        if (tc_ < cra_) {
-            counts_to_cra = static_cast<uint64_t>(cra_ - tc_);
-        } else if (crb_ != 0 && cra_ <= crb_) {
-            counts_to_cra = counts_to_crb + static_cast<uint64_t>(cra_);
-        } else {
-            counts_to_cra = static_cast<uint64_t>(0x10000u - tc_) + cra_;
-        }
-        wake = std::min(wake, next_tick_cycle_ + counts_to_cra * cpc);
-    }
-    cached_wake_ = wake;
+    uint64_t counts = UINT64_MAX;
+    if (crb_ != 0)      counts = counts_to_match(crb_);
+    if (cra_reachable()) counts = std::min(counts, counts_to_match(cra_));
+    // The first pending count is due at next_tick_cycle_ itself.
+    if (counts != UINT64_MAX)
+        cached_wake_ = next_tick_cycle_ + (counts - 1u) * cpc;
 }
 
 uint64_t Timer16bit::cycles_per_count() const
@@ -159,63 +162,20 @@ void Timer16bit::tick(uint64_t cpu_cycles)
     uint64_t counts = (cpu_cycles - next_tick_cycle_) / cpc + 1;
     next_tick_cycle_ += counts * cpc;
 
-    // TC counts 0 → CRB → 0 (period = CRB+1 ticks).  CRA is a compare-match
-    // point within the cycle that fires its own IRQ without resetting TC.
-    // SELFM (ctl_ & 0x40) is "fine mode" for the output-pin duty cycle and
-    // does not affect TC reset — see S1C33209 Tech Manual III-4.
+    // Evaluate both matches before moving TC.  ISR flags are sticky, so one
+    // raise covers any number of matches inside this window.
+    const bool cra_match = cra_reachable() && counts >= counts_to_match(cra_);
+    const bool crb_match = crb_ != 0 && counts >= counts_to_match(crb_);
+
     if (crb_ != 0) {
-        // ---- Common case: TC resets on CRB match, period = CRB+1 -----------
-        // O(1) analytical: compute N CRB fires and final TC directly.
-        // ISR bits are sticky/level-triggered, so one raise covers N matches.
-        //
-        // CRA fires when TC passes through cra_ (only reachable if CRA <= CRB).
-        const bool cra_possible = (cra_ != 0 && cra_ <= crb_);
-
-        // Period = CRB+1 clocks (TC counts 0..CRB inclusive).  The CRB
-        // match fires when TC reaches crb_ (not crb_+1), so the #fires in
-        // a range is counted by how many TC values in (tc_, v_end] hit
-        // crb_, i.e.  floor((v_end - crb_) / period) + 1  when v_end >= crb_.
         const uint64_t period = static_cast<uint64_t>(crb_) + 1u;
-        uint64_t v_end    = static_cast<uint64_t>(tc_) + counts;
-        uint64_t N        = (v_end >= crb_)
-                          ? ((v_end - crb_) / period + 1u)
-                          : 0u;
-        uint16_t final_tc = static_cast<uint16_t>(v_end % period);
-
-        if (N == 0) {
-            // No CRB fire: advance TC directly.
-            if (cra_possible && tc_ < cra_ &&
-                    static_cast<uint64_t>(cra_ - tc_) <= counts)
-                raise_cra();
-        } else {
-            // One or more CRB fires. Raise CRB once (sticky ISR).
-            if (cra_possible) {
-                bool cra_fires = (tc_ < cra_ && tc_ + counts >= cra_)
-                              || (N >= 2)
-                              || (final_tc >= cra_);
-                if (cra_fires) raise_cra();
-            }
-            raise_crb();
-        }
-        tc_ = final_tc;
+        tc_ = static_cast<uint16_t>((std::min(tc_, crb_) + counts) % period);
     } else {
-        // ---- Uncommon cases: CRB == 0 (free-run counter) ------------------
-        // TC counts freely and wraps at 0x10000.
-        // CRA and CRB are plain compare-match points with no TC reset.
-        if (cra_ == 0 && crb_ == 0) {
-            // Neither compare set: just advance TC (no interrupts to fire).
-            tc_ = static_cast<uint16_t>(tc_ + counts);
-        } else {
-            // Iterative: rare path, correctness over speed.
-            while (counts-- > 0) {
-                ++tc_; // uint16_t wraps at 0x10000
-                if (crb_ != 0 && tc_ == crb_)
-                    raise_crb();
-                if (cra_ != 0 && tc_ == cra_)
-                    raise_cra();
-            }
-        }
+        tc_ = static_cast<uint16_t>(tc_ + counts); // free-running
     }
+
+    if (cra_match) raise_cra();
+    if (crb_match) raise_crb();
 
     // Update cached wake point so next_wake_cycle() is free.
     refresh_wake();

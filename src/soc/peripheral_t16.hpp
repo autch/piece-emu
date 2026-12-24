@@ -21,19 +21,19 @@ class ClockControl;
 //   bit 3  CKSL    — input clock selection: 0=clock A, 1=clock B (from CLKCTL_T16)
 //   bit 4  OUTINV  — output inversion (ignored)
 //   bit 5  SELCRB  — use CRB as buffer for CRA (not implemented in basic emulation)
-//   bit 6  SELFM   — fine mode: compare A resets TC only when SELFM=0
+//   bit 6  SELFM   — fine mode of the clock output (ignored; never affects TC)
 //
-// Operation (SELFM=0, the common mode):
-//   - TC counts up each cycles_per_count() CPU cycles.
-//   - TC == CRA: raise compare A interrupt, reset TC to 0.
-//   - TC == CRB: raise compare B interrupt (does not reset TC).
+// Operation (S1C33209 Technical Manual III-4, fig. 4.2):
+//   - TC counts up each cycles_per_count() CPU cycles: 0,1,...,CRB,0,1,...
+//   - Clock after TC == CRA: compare A interrupt; TC keeps counting.
+//   - Clock after TC == CRB: compare B interrupt and TC resets to 0.
 //   - PRESET=1 write: TC is set to 0.
 //
 // Clock source: ClockControl::t16_clock_hz(ch, ctl.CKSL)
 // Interrupts:   IrqSource::T16_CRA{ch} and T16_CRB{ch}
 //
 // P/ECE kernel usage:
-//   Timer 0 CRA at ~1 ms period drives the context-switch / system tick.
+//   Timer 0 CRB at ~1 ms period drives the context-switch / system tick.
 // ============================================================================
 class Timer16bit {
 public:
@@ -87,6 +87,12 @@ private:
     uint64_t cached_wake_ = UINT64_MAX;
 
     uint64_t cycles_per_count() const;
+
+    // Clocks until the match with `cmp` takes effect (>= 1).
+    uint64_t counts_to_match(uint16_t cmp) const;
+
+    // CRA == 0 is treated as "unused"; CRA above CRB is never reached.
+    bool cra_reachable() const { return cra_ != 0 && (crb_ == 0 || cra_ <= crb_); }
 
     // Recompute cached_wake_ from current state.  Called by tick() and by
     // register-write I/O handlers.
