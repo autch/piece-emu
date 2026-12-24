@@ -52,6 +52,9 @@ HeadlessConfig HeadlessConfig::parse(int argc, char** argv)
 
     app.add_flag("--trace", cfg.trace,
         "Print disassembly for each instruction");
+    app.add_flag("--burst-run", cfg.burst_run,
+        "Experimental: use the burst execution loop (default: off; ignored "
+        "with --trace, --break-at, --wp-*, --max-cycles)");
     app.add_option("--wp-write", cfg.wp_write_specs,
         "Write watchpoint: ADDR or ADDR:SIZE (hex, repeatable)");
     app.add_option("--wp-read",  cfg.wp_read_specs,

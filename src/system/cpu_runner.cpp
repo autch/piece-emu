@@ -313,7 +313,9 @@ void CpuRunner::run()
             // total time in gprof (hundreds of millions of iterator calls).
             uint64_t stop = std::min(std::min(next_timer_wake, next_event_poll),
                                      next_render);
-            if (fast_path) {
+            if (fast_path && cfg.burst_run) {
+                cpu.run(total_cycles, stop);
+            } else if (fast_path) {
                 while (!cpu.state.in_halt && !cpu.state.fault
                        && total_cycles < stop) {
                     total_cycles += cpu.step();

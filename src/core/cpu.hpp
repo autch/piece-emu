@@ -142,8 +142,8 @@ public:
     // Returns number of cycles consumed.
     int step();
 
-    // Execute instructions until total >= stop, HALT/SLEEP or a fault.
-    // Equivalent to
+    // Execute instructions until total >= stop, HALT/SLEEP, a fault or
+    // request_stop().  Apart from request_stop() this is equivalent to
     //   while (!state.in_halt && !state.fault && total < stop) total += step();
     // but faster: the rare per-instruction checks are folded into a small
     // lookup table and fetches go through Bus::fetch_window().
@@ -151,6 +151,11 @@ public:
     // `total` is updated after every instruction because peripheral callbacks
     // running inside an I/O access (e.g. Sound) read the caller's counter.
     void run(uint64_t& total, uint64_t stop);
+
+    // Make the current run() return once the instruction in progress is done.
+    // For peripheral callbacks on the CPU thread; a request made while run()
+    // is not active is dropped.
+    void request_stop() { stop_request_ = true; }
 
     // Disassemble one instruction at addr into a human-readable string.
     // Does NOT consume state or cycles.
@@ -192,6 +197,7 @@ public:
     void diag_warn_or_fault(const char* category, uint32_t pc, std::string detail);
 
 private:
+    bool           stop_request_ = false;
     StderrDiagSink default_sink_;
     DiagSink*      diag_    = &default_sink_;
     bool           strict_  = false;  // escalate soft violations to faults

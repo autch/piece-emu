@@ -42,6 +42,9 @@ struct HeadlessConfig {
 
     // Debug-trace passthrough (same semantics as piece-emu / piece-emu-system)
     bool                     trace      = false;
+    // Experimental: execute through Cpu::run() instead of a Cpu::step() loop.
+    // No effect while tracing, breakpoints, watchpoints or max_cycles are used.
+    bool                     burst_run  = false;
     std::vector<std::string> wp_write_specs, wp_read_specs, wp_rw_specs;
     std::vector<std::string> break_specs;
 

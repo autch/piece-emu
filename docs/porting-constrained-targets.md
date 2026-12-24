@@ -326,7 +326,7 @@ CPU 使用率は `top` のプロセス合計で、RetroArch のビデオ・音�
 
 ## 10. バースト実行ループ `Cpu::run()`（2026-12-24、既定オフ）
 
-§9 の結果から、負荷を決めるのは 1 命令あたりのコストである。そこで、関数ポインタのディスパッチ表とハンドラはそのままに、命令ごとの `Cpu::step()` 呼び出しを `Cpu::run(total, stop)` に置き換えられるようにした。**libretro コアだけの実験的なオプションで、既定はオフ**（従来の `step()` ループ）である。
+§9 の結果から、負荷を決めるのは 1 命令あたりのコストである。そこで、関数ポインタのディスパッチ表とハンドラはそのままに、命令ごとの `Cpu::step()` 呼び出しを `Cpu::run(total, stop)` に置き換えられるようにした。**実験的なオプションで、既定はオフ**（従来の `step()` ループ）である。libretro コアではビルドオプション、`piece-emu-system` と `piece-emu-headless-system` では起動時の `--burst-run` で有効にする（トレース・ブレークポイント・ウォッチポイント・`--max-cycles` の使用中と GDB 接続中は `step()` で動く）。
 
 ```sh
 cmake -S src -B build-burst -DPIECE_LIBRETRO_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
@@ -348,4 +348,4 @@ libretro コアの CPU 時間（x86-64、gcc、Release + LTO、5 回の中央値
 
 10 タイトル × 1500 フレームの全映像・音声ハッシュは、変更前・オフ・オン・gcc 9.4 でのオンの 4 ビルドで一致した。`step()` との等価性は `src/tests/unit/test_cpu_run.cpp` が乱数命令列で確認する。
 
-**未確認**: RG353M など ARM 実機、RetroArch 上での動作、Web（WASM）版。既定をオンにするのはこれらを確認してからとする。`piece-emu-system` など他のフロントエンドは `step()` のままである。
+**未確認**: RG353M など ARM 実機、RetroArch 上での動作、Web（WASM）版。既定をオンにするのはこれらを確認してからとする。`piece-emu` は常に `step()` で動く。

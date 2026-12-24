@@ -40,6 +40,9 @@ Config Config::parse(int argc, char** argv)
         "Write audio PUSH/PULL/PACE events to FILE (TSV)");
     app.add_option("--snapshot-path", cfg.snapshot_path,
         "Directory to save F12 screenshots into (default: current dir)");
+    app.add_flag("--burst-run", cfg.burst_run,
+        "Experimental: use the burst execution loop (default: off; ignored "
+        "with --trace, --break-at, --wp-*, --max-cycles)");
     app.add_option("--wp-write", cfg.wp_write_specs,
         "Write watchpoint: ADDR or ADDR:SIZE (hex, repeatable)");
     app.add_option("--wp-read",  cfg.wp_read_specs,

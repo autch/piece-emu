@@ -38,6 +38,7 @@
 | `--max-frames N` | 7200 (≈2 分@60Hz) | LCD フレーム N 個出力したら停止 |
 | `--max-cycles N` | 0 (無制限) | CPU サイクル N で停止 |
 | `--wall-timeout SECONDS` | 60 | 実時間 N 秒で強制停止（exit 3）。0 で無効 |
+| `--burst-run` | オフ | 実験的なバースト実行ループ（`Cpu::run()`）を使う。出力は無指定時と一致するはずなので、`diff` で回帰確認できる。`--trace` / `--break-at` / `--wp-*` / `--max-cycles` 指定時は無効 |
 | `--rtc-fixed ISO8601` | `2026-01-01T00:00:00` | RTC を固定 ISO-8601 タイムスタンプにピン留め |
 | `--hash-every N` | 1 | N フレームごとにハッシュ行を出力（1 で毎フレーム） |
 | `--snapshot-dir DIR` | `.` | `snapshot` コマンドの PNG 書き出し基底ディレクトリ |

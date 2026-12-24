@@ -179,6 +179,21 @@ TEST(CpuRun, SpWriteInCallSlotStillWarns) {
     expect_same(a, b);
 }
 
+TEST(CpuRun, RequestStopEndsBurstAfterCurrentInstruction) {
+    Machine m;
+    Cpu* cpu = &m.cpu;
+    m.bus.register_io(0x048128, {
+        nullptr, [cpu](uint32_t, uint16_t) { cpu->request_stop(); }});
+    put16(m.bus.sram_ptr(), 2, 0x3800 | 1 << 4 | 2); // nop; ld.h [%r1], %r2; nop...
+    m.cpu.state.r[1] = 0x048128;
+    m.cpu.state.pc   = 0x100000;
+    m.run_burst(100);
+    EXPECT_EQ(m.cpu.state.pc, 0x100004u);
+    EXPECT_LT(m.total, 100u);
+    m.run_burst(100);                   // the request does not stick
+    EXPECT_GE(m.total, 100u);
+}
+
 TEST(CpuRun, StopsOnHaltAndHonoursBudget) {
     Machine m;
     put16(m.bus.sram_ptr(), 4, 0x0080); // nop, nop, halt

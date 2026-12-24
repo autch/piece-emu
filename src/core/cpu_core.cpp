@@ -461,7 +461,8 @@ const std::array<uint8_t, 1024> op_flags = [] {
 } // namespace
 
 void Cpu::run(uint64_t& total, uint64_t stop) {
-    while (!(state.in_halt | state.fault) && total < stop) {
+    stop_request_ = false;
+    while (!(state.in_halt | state.fault | stop_request_) && total < stop) {
 #if !PIECE_MINIMAL
         if (!breakpoints.empty()) [[unlikely]] {
             total += static_cast<uint64_t>(step());

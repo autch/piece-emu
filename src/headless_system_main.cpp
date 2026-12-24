@@ -318,6 +318,7 @@ int main(int argc, char** argv)
         periph->hsdma.on_ch0_complete = [&]() {
             periph->lcd.to_pixels(pixels);
             frame_ready = true;
+            cpu->request_stop(); // ends Cpu::run() exactly at the frame boundary
         };
 
         // PFI is loaded read-only: PfiWriteback is not wired in.
@@ -425,7 +426,9 @@ int main(int argc, char** argv)
                 }
 
                 uint64_t stop = next_timer_wake;
-                if (fast_path) {
+                if (fast_path && cfg.burst_run) {
+                    cpu->run(total_cycles, stop);
+                } else if (fast_path) {
                     while (!cpu->state.in_halt && !cpu->state.fault
                            && !frame_ready && total_cycles < stop) {
                         total_cycles += cpu->step();
