@@ -117,6 +117,7 @@ public:
     // pfi_load() so that the new device receives the loaded image.
     void install_flash_device(std::unique_ptr<FlashDevice> dev) {
         flash_device_ = std::move(dev);
+        invalidate_fetch_window();
     }
 
     // External area wait cycles (default: 2 for SRAM, 2 for Flash —
@@ -125,8 +126,13 @@ public:
     //
     // These are RAW BCU register values, counted in BCU_CLK (BCLK) cycles.
     // The CPU-cycle cost of an access depends on bus_clock_div below.
-    int sram_wait  = 2;
-    int flash_wait = 2;
+    //
+    // Set only through the setters: fetch_window() caches a cost derived from
+    // these values and has to be invalidated when they change.
+    int  sram_wait()  const { return sram_wait_; }
+    int  flash_wait() const { return flash_wait_; }
+    void set_sram_wait(int w)  { sram_wait_  = w; invalidate_fetch_window(); }
+    void set_flash_wait(int w) { flash_wait_ = w; invalidate_fetch_window(); }
 
     // P/ECE external bus clock — rated for ~24 MHz, independent of CPU.
     // Frontends divide cpu_clock_hz / PIECE_BCLK_HZ to get bus_clock_div.
@@ -149,10 +155,11 @@ public:
     // Frontends (or peripheral_clkctl) update bus_clock_div on every CPU
     // clock change via set_bus_clock_div().  Default 1 matches the 24 MHz
     // boot state and unit-test expectations.
-    int bus_clock_div = 1;
+    int bus_clock_div() const { return bus_clock_div_; }
 
     void set_bus_clock_div(int div) {
-        bus_clock_div = (div < 1) ? 1 : div;
+        bus_clock_div_ = (div < 1) ? 1 : div;
+        invalidate_fetch_window();
     }
 
     // External-memory cycle-cost helpers.  Inlined so the bus hot paths
@@ -160,10 +167,10 @@ public:
     //   read:   (wait + 1) BCU cycles  × bus_clock_div
     //   write:  (wait + 2) BCU cycles  × bus_clock_div
     int ext_read_cycles(int wait) const {
-        return (wait + 1) * bus_clock_div;
+        return (wait + 1) * bus_clock_div_;
     }
     int ext_write_cycles(int wait) const {
-        return (wait + 2) * bus_clock_div;
+        return (wait + 2) * bus_clock_div_;
     }
 
     // Cycle counter (incremented by each access)
@@ -178,6 +185,7 @@ public:
 
     // Returns true (and clears the flag) if a bus-level fault occurred since
     // the last call.  Cpu::step() polls this after each dispatch to halt the CPU.
+    bool fault_pending() const { return fault_pending_; }
     bool take_fault() { bool f = fault_pending_; fault_pending_ = false; return f; }
 
     // ---- Watchpoints --------------------------------------------------------
@@ -248,12 +256,37 @@ public:
     // Unknown region → cycles += 1, returns 0xFFFF
     uint16_t fetch16(uint32_t addr);
 
+    // Same result and cycle charge as fetch16(), through a cached
+    // {host pointer, guest range, cycle cost} of the region being executed.
+    // Only Cpu::run() uses it.  Everything the cache depends on (wait states,
+    // clock ratio, flash device) is changed through setters that invalidate it.
+    uint16_t fetch_window(uint32_t addr) {
+        const uint32_t off = (addr & 0x0FFF'FFFEu) - fw_base_;
+        if (off < fw_len_) [[likely]] {
+            cycles += fw_cost_;
+            return static_cast<uint16_t>(fw_ptr_[off] | (fw_ptr_[off + 1] << 8));
+        }
+        return fetch_refill(addr);
+    }
+    void invalidate_fetch_window() { fw_len_ = 0; }
+
     // Raw pointer into internal RAM (for ELF load / debug)
     uint8_t*       iram_ptr()       { return iram_.data(); }
     uint8_t*       sram_ptr()       { return sram_.data(); }
     const uint8_t* sram_ptr() const { return sram_.data(); }
 
 private:
+    int sram_wait_     = 2;
+    int flash_wait_    = 2;
+    int bus_clock_div_ = 1;
+
+    // Fetch window (see fetch_window()); fw_len_ == 0 means empty.
+    const uint8_t* fw_ptr_  = nullptr;
+    uint32_t       fw_base_ = 0;
+    uint32_t       fw_len_  = 0;
+    uint32_t       fw_cost_ = 0;
+    uint16_t fetch_refill(uint32_t addr);
+
     std::vector<uint8_t> iram_;
     std::vector<uint8_t> sram_;
     std::unique_ptr<FlashDevice> flash_device_;

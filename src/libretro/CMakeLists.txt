@@ -121,6 +121,16 @@ target_compile_definitions(piece_libretro PRIVATE
     PIECE_MINIMAL=${PIECE_LIBRETRO_MINIMAL})
 message(STATUS "piece_libretro: PIECE_MINIMAL=${PIECE_LIBRETRO_MINIMAL}")
 
+# Experimental: execute through Cpu::run() instead of calling Cpu::step() per
+# instruction.  Emulated behaviour is meant to be identical; OFF until it has
+# been validated on real devices and RetroArch Web.
+option(PIECE_LIBRETRO_BURST_RUN
+    "Use the burst execution loop (Cpu::run) in the libretro core (experimental)" OFF)
+if(PIECE_LIBRETRO_BURST_RUN)
+    target_compile_definitions(piece_libretro PRIVATE PIECE_BURST_RUN=1)
+endif()
+message(STATUS "piece_libretro: BURST_RUN=${PIECE_LIBRETRO_BURST_RUN}")
+
 # Copy piece_libretro.info next to the .so/.dll/.a so the build directory is
 # directly drop-in for testing.  RetroArch reads this file from its info/
 # directory at runtime; users still need to install it there separately for

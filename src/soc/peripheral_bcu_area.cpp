@@ -8,14 +8,14 @@ void BcuAreaCtrl::on_a6_4_write(uint16_t val)
 {
     a6_4_ = val;
     // A5WT[2:0] → SRAM wait (for Area 5/4 = 0x100000..0x1FFFFF)
-    bus_->sram_wait = static_cast<int>(val & 0x07);
+    bus_->set_sram_wait(static_cast<int>(val & 0x07));
 }
 
 void BcuAreaCtrl::on_a10_9_write(uint16_t val)
 {
     a10_9_ = val;
     // A10WT[2:0] → Flash wait (for Area 10 = 0xC00000..)
-    bus_->flash_wait = static_cast<int>(val & 0x07);
+    bus_->set_flash_wait(static_cast<int>(val & 0x07));
 }
 
 void BcuAreaCtrl::on_ttbr_write(uint32_t val)
@@ -38,8 +38,8 @@ void BcuAreaCtrl::reset()
     ttbr_    = 0x0C0000;
     // Re-apply derived state on bus/cpu (max-wait, reset TTBR).
     if (bus_) {
-        bus_->sram_wait  = 7;
-        bus_->flash_wait = 7;
+        bus_->set_sram_wait(7);
+        bus_->set_flash_wait(7);
     }
     if (cpu_) cpu_->state.ttbr = ttbr_;
 }

@@ -1,6 +1,7 @@
 #include "cpu_impl.hpp"
 #include "bus.hpp"
 #include "strfmt.hpp"
+#include <array>
 #include <cstdio>
 #include <string>
 
@@ -430,4 +431,80 @@ int Cpu::step() {
     }
 
     return cycles_consumed();
+}
+
+// ============================================================================
+// Burst execution
+//
+// Handlers and the dispatch table are the ones step() uses.  Anything rare
+// (EXT misuse, a questionable delay slot, a breakpoint) is handed back to
+// step(), so diagnostics and faults come from one place.
+// ============================================================================
+
+namespace {
+enum : uint8_t { OP_EXT_OK = 1, OP_SLOT_OK = 2 };
+
+// Every field ext_capable()/delay_slot_class() looks at is in bits [15:6].
+const std::array<uint8_t, 1024> op_flags = [] {
+    std::array<uint8_t, 1024> t{};
+    for (uint32_t k = 0; k < 1024; k++) {
+        const uint16_t insn = static_cast<uint16_t>(k << 6);
+        Insn i{insn};
+        // May write SP: step() decides whether that deserves a warning.
+        const bool may_write_sp = (i.cls() == 4 && i.op1() <= 1)
+                               || (i.cls() == 5 && i.op2() == 0 && i.op1() == 0);
+        if (ext_capable(insn)) t[k] |= OP_EXT_OK;
+        if (delay_slot_class(insn) == DC_OK && !may_write_sp) t[k] |= OP_SLOT_OK;
+    }
+    return t;
+}();
+} // namespace
+
+void Cpu::run(uint64_t& total, uint64_t stop) {
+    while (!(state.in_halt | state.fault) && total < stop) {
+#if !PIECE_MINIMAL
+        if (!breakpoints.empty()) [[unlikely]] {
+            total += static_cast<uint64_t>(step());
+            continue;
+        }
+#endif
+        const uint32_t before  = bus_.cycles;
+        const uint32_t insn_pc = state.pc;
+        const uint16_t insn    = bus_.fetch_window(insn_pc);
+        const bool     in_slot = state.in_delay_slot;
+        const uint32_t target  = state.delay_target;
+        const bool     has_ext = state.pending_ext_count > 0;
+
+        if (in_slot | has_ext) {
+            const uint8_t f = op_flags[insn >> DISPATCH_SHIFT];
+            const bool ok = in_slot ? (!has_ext && (f & OP_SLOT_OK))
+                                    : (f & OP_EXT_OK) != 0;
+            if (!ok) [[unlikely]] {
+                bus_.cycles = before; // step() fetches again
+                total += static_cast<uint64_t>(step());
+                continue;
+            }
+        }
+
+        state.pc = insn_pc + 2;
+        dispatch_[insn >> DISPATCH_SHIFT](*this, insn);
+
+        if (bus_.fault_pending()) [[unlikely]] {
+            if (bus_.take_fault() && !state.fault)
+                diag_fault("bus_fault", insn_pc,
+                    piece::strprintf("bus fault during instruction at 0x%06X", insn_pc));
+        }
+        if (in_slot && !state.in_halt) {
+            state.in_delay_slot = false;
+            state.delay_caller  = 0;
+            state.pc = target;
+        }
+        if (state.deferred_trap_valid && !state.pending_ext_count
+            && !state.in_delay_slot && !state.fault) [[unlikely]] {
+            state.deferred_trap_valid = false;
+            do_trap(state.deferred_trap_no, state.deferred_trap_level);
+        }
+        const uint32_t d = bus_.cycles - before;
+        total += d ? d : 1;
+    }
 }

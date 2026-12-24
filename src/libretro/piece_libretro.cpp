@@ -488,10 +488,14 @@ RETRO_API void retro_run(void)
 
     while (g_total_cycles < target && !g_cpu->state.fault) {
         std::uint64_t stop = std::min(g_next_timer_wake, target);
+#if PIECE_BURST_RUN
+        g_cpu->run(g_total_cycles, stop);
+#else
         while (!g_cpu->state.in_halt && !g_cpu->state.fault
                && g_total_cycles < stop) {
             g_total_cycles += g_cpu->step();
         }
+#endif
         if (g_cpu->state.fault) break;
 
         if (g_total_cycles >= g_next_timer_wake) do_tick();

@@ -142,6 +142,16 @@ public:
     // Returns number of cycles consumed.
     int step();
 
+    // Execute instructions until total >= stop, HALT/SLEEP or a fault.
+    // Equivalent to
+    //   while (!state.in_halt && !state.fault && total < stop) total += step();
+    // but faster: the rare per-instruction checks are folded into a small
+    // lookup table and fetches go through Bus::fetch_window().
+    //
+    // `total` is updated after every instruction because peripheral callbacks
+    // running inside an I/O access (e.g. Sound) read the caller's counter.
+    void run(uint64_t& total, uint64_t stop);
+
     // Disassemble one instruction at addr into a human-readable string.
     // Does NOT consume state or cycles.
     std::string disasm(uint32_t addr) const;

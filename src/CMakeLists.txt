@@ -188,6 +188,7 @@ if(PIECE_NATIVE_FRONTENDS AND GTest_FOUND)
         tests/unit/test_disasm.cpp
         tests/unit/test_bcu.cpp
         tests/unit/test_cpu_instructions.cpp
+        tests/unit/test_cpu_run.cpp
     )
     target_link_libraries(piece_core_tests PRIVATE
         piece_core
