@@ -213,6 +213,8 @@ if(PIECE_NATIVE_FRONTENDS AND GTest_FOUND)
     add_executable(piece_board_tests
         tests/unit/test_flash_sst39vf.cpp
         tests/unit/test_pfi_writeback.cpp
+        tests/unit/test_halt_wake.cpp
+        system/piece_peripherals.cpp
     )
     target_link_libraries(piece_board_tests PRIVATE
         piece_board

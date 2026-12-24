@@ -50,6 +50,14 @@ struct PiecePeripherals {
     void     tick(uint64_t cycles);
     uint64_t next_wake_cycle();
 
+    // Like next_wake_cycle(), but skips timers whose interrupts cannot reach
+    // the CPU.  Only meaningful in HALT: no instruction runs, so nothing can
+    // unmask an interrupt or observe the skipped events one by one, and tick()
+    // catches the timers up analytically.  The kernel leaves T16 Ch.4 running
+    // as the 6 MHz USB clock with its interrupt masked; waking on it advances
+    // HALT by only a few cycles at a time.
+    uint64_t halt_wake_cycle() const;
+
 private:
     // Cached minimum wake point across all peripherals.  Invalidated by
     // tick()/reset() — the only events that can legally shorten a wake

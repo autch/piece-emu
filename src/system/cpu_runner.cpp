@@ -366,6 +366,10 @@ void CpuRunner::run()
             bool sleep = (cpu.state.halt_mode
                           == CpuState::HaltMode::Slp);
             uint64_t wake = sleep ? periph.sleep_wake_cycle()
+                                  : cfg.halt_skip
+                                  // The cap keeps button polling alive.
+                                  ? std::min(periph.halt_wake_cycle(),
+                                             total_cycles + EVENT_INTERVAL)
                                   : periph.next_wake_cycle();
             if (wake == UINT64_MAX && !sleep) {
                 std::fprintf(stderr,

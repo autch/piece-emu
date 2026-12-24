@@ -74,6 +74,14 @@ public:
     // Direct read access to raw register bytes (for unit tests).
     uint8_t reg(int offset) const { return regs_[offset]; }
 
+    // True if raising `src` can interrupt the CPU: its IEN bit is set and its
+    // priority is not 0.  PSR.IE / IL are not considered.
+    bool can_deliver(IrqSource src) const {
+        const SrcInfo& i = src_table_[static_cast<int>(src)];
+        return ((regs_[i.ien_byte] >> i.ien_bit) & 1) != 0
+            && ((regs_[i.pri_byte] >> i.pri_shift) & 7) != 0;
+    }
+
     // Re-check every ISR flag and try to deliver the highest-priority
     // source whose IL would be accepted by the CPU right now.  Call this
     // once per CPU tick so interrupts pended during a high-IL phase get

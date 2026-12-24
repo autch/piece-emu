@@ -72,6 +72,23 @@ uint64_t PiecePeripherals::next_wake_cycle()
     return wake;
 }
 
+uint64_t PiecePeripherals::halt_wake_cycle() const
+{
+    using Src = InterruptController::IrqSource;
+    auto enabled = [this](Src first, int offset) {
+        return intc.can_deliver(static_cast<Src>(static_cast<int>(first) + offset));
+    };
+    uint64_t wake = std::min(rtc.next_wake_cycle(), wdt.next_wake_cycle());
+    wake = std::min(wake, sound.next_wake_cycle());
+    for (int i = 0; i < 4; i++)
+        if (enabled(Src::T8_UF0, i))
+            wake = std::min(wake, t8_ch[i].next_wake_cycle());
+    for (int i = 0; i < 6; i++)
+        if (enabled(Src::T16_CRB0, 2 * i) || enabled(Src::T16_CRA0, 2 * i))
+            wake = std::min(wake, t16_ch[i].next_wake_cycle());
+    return wake;
+}
+
 uint64_t PiecePeripherals::sleep_wake_cycle()
 {
     return rtc.next_wake_cycle();
