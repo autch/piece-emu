@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Linux (build and test)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    cache-mode: none
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # The distribution's packages are enough; no vcpkg needed.
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake g++ ninja-build pkg-config \
+            libcli11-dev libgtest-dev libsdl3-dev libusb-1.0-0-dev
+
+      - name: Configure
+        run: cmake -S src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      # Optional dependencies are skipped silently by CMake when not found.
+      - name: Check that every target was built
+        run: |
+          ls -l build/piece-emu build/piece-emu-system build/piece-emu-headless-system \
+            build/libretro/piece_libretro.so build/tools/{mkpfi,pfar,ripper}
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error -j "$(nproc)"
+
+  windows:
+    name: Windows
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      version: dev-${{ github.sha }}
+      use-cache: true

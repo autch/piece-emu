@@ -1,0 +1,117 @@
+name: Build Windows x64
+
+# Shared by ci.yml and release.yml: builds, tests and packages the Windows
+# binaries, and uploads the zip as the artifact "windows-x64".
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version string used in the zip file name
+        type: string
+        required: true
+      use-cache:
+        description: Reuse vcpkg packages built by earlier runs
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  VCPKG_TRIPLET: x64-windows-dist
+
+jobs:
+  build:
+    name: Build, test and package
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # vcpkg 2026.10.16.  Pinned here because the copy on the runner image
+      # changes weekly, and with it the versions of SDL3 and libusb.
+      - name: Check out vcpkg
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: microsoft/vcpkg
+          ref: 9eec002df1cd109f8f104cd966a763daf9751489
+          path: vcpkg
+          persist-credentials: false
+
+      - name: Bootstrap vcpkg
+        id: vcpkg
+        run: |
+          ./vcpkg/bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archives = Join-Path $env:RUNNER_TEMP 'vcpkg-archives'
+          New-Item -ItemType Directory -Force $archives | Out-Null
+          "VCPKG_ROOT=$(Join-Path $env:GITHUB_WORKSPACE 'vcpkg')" >> $env:GITHUB_ENV
+          "VCPKG_BINARY_SOURCES=clear;files,$archives,readwrite" >> $env:GITHUB_ENV
+          "archives=$archives" >> $env:GITHUB_OUTPUT
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+      - name: Restore vcpkg packages
+        if: inputs.use-cache
+        id: cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.vcpkg.outputs.archives }}
+          key: vcpkg-${{ hashFiles('src/vcpkg.json', '.github/vcpkg-triplets/*', '.github/workflows/build-windows.yml') }}-${{ steps.vcpkg.outputs.image }}
+          restore-keys: |
+            vcpkg-${{ hashFiles('src/vcpkg.json', '.github/vcpkg-triplets/*', '.github/workflows/build-windows.yml') }}-
+
+      # pkg-config is disabled because the runner has an unrelated one, from
+      # Strawberry Perl; the tools then find libusb through vcpkg.
+      - name: Configure
+        run: |
+          cmake -S src -B build -A x64 `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            "-DVCPKG_OVERLAY_TRIPLETS=$env:GITHUB_WORKSPACE/.github/vcpkg-triplets" `
+            "-DVCPKG_TARGET_TRIPLET=$env:VCPKG_TRIPLET" `
+            "-DVCPKG_MANIFEST_FEATURES=system;ripper" `
+            "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" `
+            "-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON"
+
+      # Only main writes the cache, so a pull request cannot influence it.
+      - name: Save vcpkg packages
+        if: >-
+          inputs.use-cache && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ${{ steps.vcpkg.outputs.archives }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error -j $env:NUMBER_OF_PROCESSORS
+
+      - name: Package
+        id: package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          $zip = ./.github/scripts/package-windows.ps1 `
+            -BuildDir build `
+            -VcpkgInstalledDir "build/vcpkg_installed/$env:VCPKG_TRIPLET" `
+            -Version $env:VERSION -OutDir dist
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - name: Check the package
+        run: ./.github/scripts/check-windows-package.ps1 -PackageDir dist/package
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: windows-x64
+          path: ${{ steps.package.outputs.zip }}
+          if-no-files-found: error
+          retention-days: 14
