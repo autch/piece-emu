@@ -117,6 +117,7 @@ Labels appear under `Quick Menu → Controls → Port 1 Controls` as P/ECE-speci
 |---|---|---|
 | **Swap A/B Buttons** | Off | Off: RetroArch 標準（A=P/ECE A、B=P/ECE B）。On: P/ECE 物理配置を再現（A=P/ECE B、B=P/ECE A）／Off: RetroArch standard. On: P/ECE physical layout (right face = B, left face = A). |
 | **Timer Tick Granularity** | 4000 | 周辺タイマと割り込みを処理する間隔（CPU サイクル数）。大きいほど描画は軽くなる（フレームレートが上がる）が割り込みが粗くなり、過大だと音が途切れる。主に WASM (Web) 版の速度調整用。2000=やや速い、4000=実機相当、8000 以上=粗い。／ How often emulated timers and interrupts are serviced (CPU cycles). Larger = lighter per-frame cost (higher frame rate) but coarser interrupts; too large mutes audio. Mainly for tuning the WASM (Web) build: 2000 = slightly fast, 4000 ≈ real hardware, 8000+ = coarse. |
+| **Fast CPU Loop** | On | 命令をまとめて実行し、ホストの CPU 負荷を下げる。エミュレーション結果は同じ。不具合の切り分け用に Off で従来のループに戻せる。実行中に変更可能。／ Runs instructions in bursts to lower host CPU load. Results are identical; Off restores the previous loop for troubleshooting. Can be changed while running. |
 
 ---
 

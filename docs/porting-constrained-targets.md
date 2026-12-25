@@ -324,14 +324,9 @@ CPU 使用率は `top` のプロセス合計で、RetroArch のビデオ・音�
 
 ---
 
-## 10. バースト実行ループ `Cpu::run()`（2026-12-24、既定オフ）
+## 10. バースト実行ループ `Cpu::run()`（2026-12-24、2026-12-25 から既定オン）
 
-§9 の結果から、負荷を決めるのは 1 命令あたりのコストである。そこで、関数ポインタのディスパッチ表とハンドラはそのままに、命令ごとの `Cpu::step()` 呼び出しを `Cpu::run(total, stop)` に置き換えられるようにした。**実験的なオプションで、既定はオフ**（従来の `step()` ループ）である。libretro コアではビルドオプション、`piece-emu-system` と `piece-emu-headless-system` では起動時の `--burst-run` で有効にする（トレース・ブレークポイント・ウォッチポイント・`--max-cycles` の使用中と GDB 接続中は `step()` で動く）。
-
-```sh
-cmake -S src -B build-burst -DPIECE_LIBRETRO_ONLY=ON -DCMAKE_BUILD_TYPE=Release \
-      -DPIECE_LIBRETRO_BURST_RUN=ON
-```
+§9 の結果から、負荷を決めるのは 1 命令あたりのコストである。そこで、関数ポインタのディスパッチ表とハンドラはそのままに、命令ごとの `Cpu::step()` 呼び出しを `Cpu::run(total, stop)` に置き換えられるようにした。既定はオンで、従来の `step()` ループにも戻せる。libretro コアではコアオプション `piece_burst_run`（Fast CPU Loop）、`piece-emu-system` と `piece-emu-headless-system` では `--no-burst-run` でオフにする（トレース・ブレークポイント・ウォッチポイント・`--max-cycles` の使用中と GDB 接続中は `step()` で動く）。
 
 - **命令ごとの検査**: EXT 直後・遅延スロットの可否を `insn >> 6` で引く 1 KB の表で判定する。違反の疑いがあれば `step()` に戻すので、その診断と fault は従来と同じコードが出す。
 - **フェッチ窓**: `Bus::fetch_window()` が、実行中の領域のホストポインタ・範囲・サイクル単価を保持する。ウェイト（`set_sram_wait()` / `set_flash_wait()`）、クロック比（`set_bus_clock_div()`）、Flash デバイスの変更で無効化する。無効化漏れはサイクル数のずれになるため、これらのメンバは private にして setter 経由に限定した。
@@ -348,4 +343,4 @@ libretro コアの CPU 時間（x86-64、gcc、Release + LTO、5 回の中央値
 
 10 タイトル × 1500 フレームの全映像・音声ハッシュは、変更前・オフ・オン・gcc 9.4 でのオンの 4 ビルドで一致した。`step()` との等価性は `src/tests/unit/test_cpu_run.cpp` が乱数命令列で確認する。
 
-**未確認**: RG353M など ARM 実機、RetroArch 上での動作、Web（WASM）版。既定をオンにするのはこれらを確認してからとする。`piece-emu` は常に `step()` で動く。
+Windows、Linux amd64/arm64 のネイティブ版と RetroArch で、有効にした状態の動作を確認済み（2026-12-25）。**未確認**: Web（WASM）版。`piece-emu` は常に `step()` で動く。

@@ -99,6 +99,10 @@ bool g_swap_ab = false;
 // because the sweet spot shifts with host CPU speed.
 std::uint64_t g_tick_burst = 4000;
 
+// Execute through Cpu::run() (true) or one Cpu::step() call per instruction.
+// Emulated behaviour is identical, so it may change between any two frames.
+bool g_burst_run = true;
+
 // Core option definitions (v2).  The frontend keeps pointers to these,
 // so they must outlive the core (static const is correct).
 const retro_core_option_v2_definition kOptionDefs[] = {
@@ -142,6 +146,22 @@ const retro_core_option_v2_definition kOptionDefs[] = {
         },
         "4000",
     },
+    {
+        "piece_burst_run",
+        "Fast CPU Loop",
+        nullptr,
+        "Run emulated instructions in bursts, which lowers the host CPU load. "
+        "Emulation results are the same either way; turn it off only to check "
+        "whether a problem comes from this loop.",
+        nullptr,
+        nullptr,
+        {
+            { "on",  "On" },
+            { "off", "Off (one instruction at a time)" },
+            { nullptr, nullptr },
+        },
+        "on",
+    },
     { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, {{nullptr, nullptr}}, nullptr },
 };
 
@@ -177,6 +197,10 @@ void update_core_options()
     if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &tb) && tb.value) {
         unsigned long v = std::strtoul(tb.value, nullptr, 10);
         if (v >= 500) g_tick_burst = v;
+    }
+    retro_variable br = { "piece_burst_run", nullptr };
+    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &br) && br.value) {
+        g_burst_run = (std::strcmp(br.value, "off") != 0);
     }
 }
 
@@ -488,14 +512,14 @@ RETRO_API void retro_run(void)
 
     while (g_total_cycles < target && !g_cpu->state.fault) {
         std::uint64_t stop = std::min(g_next_timer_wake, target);
-#if PIECE_BURST_RUN
-        g_cpu->run(g_total_cycles, stop);
-#else
-        while (!g_cpu->state.in_halt && !g_cpu->state.fault
-               && g_total_cycles < stop) {
-            g_total_cycles += g_cpu->step();
+        if (g_burst_run) {
+            g_cpu->run(g_total_cycles, stop);
+        } else {
+            while (!g_cpu->state.in_halt && !g_cpu->state.fault
+                   && g_total_cycles < stop) {
+                g_total_cycles += g_cpu->step();
+            }
         }
-#endif
         if (g_cpu->state.fault) break;
 
         if (g_total_cycles >= g_next_timer_wake) do_tick();
