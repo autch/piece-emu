@@ -27,6 +27,7 @@ Read these before raw sources or PDFs:
 - `docs/headless-system-script.md`: the script language and output format of `piece-emu-headless-system`.
 - `docs/porting-constrained-targets.md`: the memory/size budget, `PIECE_MINIMAL` levels, and measurements.
 - `docs/web-port-libretro.md` and `src/libretro/README.md`: the libretro core and the RetroArch Web port.
+- `docs/ci-release.md`: GitHub Actions, the release procedure, and the action lockfile. Run `gh actions-lock` after changing any `uses:` line.
 - `docs/piece-cd/`: P/ECE SDK HTML docs. `PIECE ハードウエア割り込み.html` has the interrupt vector table and `PIECE ポート解説.html` the K/P port wiring.
 - PDFs in `docs/`: the S1C33000 core CPU manual, the S1C33209 technical manual, and the SST39VF400A/160 and S6B0741 datasheets.
 

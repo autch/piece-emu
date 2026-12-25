@@ -393,6 +393,9 @@ cmake -S src -B build-src -G Ninja \
 ninja -C build-src
 ```
 
+Windows x64 版のバイナリは [Releases](https://github.com/autch/piece-emu/releases) にあります。CI とリリースの手順は [`docs/ci-release.md`](docs/ci-release.md) を参照してください。
+Windows x64 binaries are on the [Releases](https://github.com/autch/piece-emu/releases) page. CI and the release procedure are described in [`docs/ci-release.md`](docs/ci-release.md) (Japanese).
+
 ビルド成果物 / Build artifacts:
 - `build-src/piece-emu` — ヘッドレス CLI（ベアメタル + PFI）/ Headless CLI (bare-metal + PFI)
 - `build-src/piece-emu-system` — SDL3 フルシステムフロントエンド（SDL3 必須）/ SDL3 full-system frontend
