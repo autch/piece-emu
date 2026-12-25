@@ -36,12 +36,13 @@ foreach ($b in $binaries) {
 }
 
 # Without arguments every program prints its usage or an error and exits with a
-# small code.  A missing DLL or a crash gives an NTSTATUS value instead.
+# small code (mkpfi returns -1).  A missing DLL (0xC0000135) or a crash gives an
+# NTSTATUS value instead, which is a large negative number.
 foreach ($exe in $binaries | Where-Object Extension -eq '.exe') {
     & $exe.FullName *> $null
     $code = $LASTEXITCODE
     Write-Host "$($exe.Name): exit code $code"
-    if ($code -lt 0 -or $code -gt 255) {
+    if ($code -lt -0xFFFF) {
         Write-Host "::error::$($exe.Name) did not start (exit code $code)"
         $failed = $true
     }
