@@ -48,3 +48,5 @@ foreach ($exe in $binaries | Where-Object Extension -eq '.exe') {
     }
 }
 if ($failed) { exit 1 }
+# Otherwise the step would end with the exit code of the last program above.
+exit 0
